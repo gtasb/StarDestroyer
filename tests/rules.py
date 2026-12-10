@@ -227,6 +227,14 @@ def main() -> int:
         print("FAIL: opengrep 不可用，本套件不允许跳过")
         return 1
     by_id = {r["id"]: r for r in rulebase.RULES}
+    HEAD = {"CWE-89": "SQL 注入", "CWE-78": "命令执行", "CWE-94": "代码执行", "CWE-917": "表达式注入",
+            "CWE-502": "反序列化", "CWE-22": "路径穿越", "CWE-918": "SSRF", "CWE-611": "XXE",
+            "CWE-79": "XSS", "CWE-601": "开放重定向", "CWE-98": "文件包含", "CWE-1336": "SSTI",
+            "CWE-943": "NoSQL 注入", "CWE-1321": "原型链污染"}
+    special = {"js-dom-xss": "DOM XSS", "js-client-redirect": "客户端跳转"}
+    wrong = [r["id"] for r in rulebase.RULES
+             if not r["message"].startswith(special.get(r["id"], HEAD.get(r["cwe"], "")))]
+    check("titles name the flaw, not the taint path", not wrong and all("外部输入" not in r["message"] for r in rulebase.RULES), wrong)
     for lang in rulebase.SOURCES:
         path = rulebase.TEMPLATES / f"{lang}-taint.yaml"
         check(f"{lang} template is rendered from rulebase",

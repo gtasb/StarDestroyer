@@ -172,6 +172,17 @@ def unreviewed(tmp: pathlib.Path) -> None:
     decisions.apply([old])
     check("a person still outranks the engine", old["status"] == "confirmed")
     decisions.put(old["suppress_key"], "")
+    review.put(old["suppress_key"], {"verdict": "uphold", "reason": "r", "evidence": [], "backend": "x", "model": "x"})
+    retitled = {**old, "message": "SQL 注入：请求参数直接拼进 SQL 语句"}
+    decisions.apply([retitled])
+    check("a retitled rule does not void an existing review", retitled["review"]["verdict"] == "uphold", retitled)
+    check("and an upheld engine trace is confirmed", retitled["status"] == "confirmed", retitled)
+    review.put(old["suppress_key"], {"verdict": "refute", "reason": "r", "evidence": [], "backend": "x", "model": "x"})
+    refuted = {**old}
+    decisions.apply([refuted])
+    check("a refuted one goes back to pending", refuted["status"] == "needs_review", refuted)
+    review.FILE.unlink()
+    decisions.apply([retitled])
 
     store_dir = tmp / "store"
     store_dir.mkdir()
@@ -200,6 +211,40 @@ def unreviewed(tmp: pathlib.Path) -> None:
     out = review.run(batch, src)
     check("six alike findings take two review sessions", calls == [5, 1] and out["uncertain"] == 6, (calls, out))
     review.several, review.ready = real_several, real_ready
+
+
+def exploit(tmp: pathlib.Path) -> None:
+    """A reviewed finding says where to inject and how, but only what the source backs."""
+    src = put(tmp / "exp", {"OrderController.java":
+                            'class OrderController {\n  @GetMapping("/api/order")\n  Object detail(@RequestParam String orderId) {\n'
+                            '    return query("select " + orderId);\n  }\n}\n'})
+    ev = [{"file": "OrderController.java", "line": 4, "quote": 'query("select " + orderId);'}]
+
+    def verdict(**over):
+        raw = {"verdict": "uphold", "reason": "r", "evidence": ev,
+               "plain": "登录用户可以控制 `orderId`，它被直接拼进 `query`，可以读到任意订单。",
+               "exploit": {"route": "GET /api/order", "file": "OrderController.java", "line": 4,
+                           "params": [{"name": "orderId", "in": "query", "type": "sql", "note": "未校验"}],
+                           "poc": {"kind": "curl", "title": "读取订单", "body": "curl 'http://HOST/api/order?orderId=1'",
+                                   "alt_kind": "http", "alt": "GET /api/order?orderId=1 HTTP/1.1\\r\\nHost: HOST\\r\\n"}}}
+        raw.update(over)
+        return review.check(raw, src)
+
+    got = verdict()
+    check("a route the project has is kept", got["exploit"]["route"] == "GET /api/order" and "route_unverified" not in got["exploit"], got)
+    check("its parameters are checked against the source", got["exploit"]["params"][0]["name"] == "orderId" and "dropped_params" not in got["exploit"], got["exploit"])
+    check("the plain description is kept, with its citations", got.get("plain", "").startswith("登录用户"), got)
+    check("a second form comes along", got["exploit"]["poc"]["alt_kind"] == "http" and got["exploit"]["poc"]["alt"], got["exploit"]["poc"])
+
+    bad = verdict(exploit={**got["exploit"], "route": "GET /nope", "params": [{"name": "nosuch", "in": "query"}]})
+    check("a route no endpoint has is dropped and marked", bad["exploit"]["route"] == "" and bad["exploit"]["route_unverified"], bad["exploit"])
+    check("a parameter not in the source is dropped and counted", "params" not in bad["exploit"] and bad["exploit"]["dropped_params"] == 1, bad["exploit"])
+    check("plain words of art are refused", verdict(plain="污点从 source 流到 sink")["plain_unverified"]
+          and "plain" not in verdict(plain="污点从 source 流到 sink"))
+    check("an identifier not in the evidence is refused", "plain" not in verdict(plain="攻击者控制 `nosuchId` 就能读库"))
+    check("a PoC is text only, with a length cap", "poc" not in verdict(exploit={**got["exploit"], "poc": {"kind": "curl", "title": "t", "body": "x" * 4001}}))
+    check("a refuted finding carries no exploit", review.check({"verdict": "refute", "reason": "r", "evidence": ev,
+          "exploit": got["exploit"]}, src).get("exploit") is None)
 
 
 def languages(tmp: pathlib.Path) -> None:
@@ -403,7 +448,7 @@ def main() -> int:
         pipeline.SCANS_DIR = tmp / "scans"
         decisions.FILE, review.FILE = tmp / "decisions.json", tmp / "reviews.json"
         toolset.rulegen.OUT_DIR = tmp / "rules"
-        for fn in (engine_failures, coverage, self_silencing, suppression, unreviewed, languages,
+        for fn in (engine_failures, coverage, self_silencing, suppression, unreviewed, exploit, languages,
                    call_graph, dependencies):
             print(f"-- {fn.__name__}")
             fn(tmp)

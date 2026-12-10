@@ -41,6 +41,35 @@ const AUTH = { anonymous: ["免登录可利用", "bad"], login: ["需登录", "w
 const role = kind => /sink/.test(kind) ? "sink" : /source|entry/.test(kind) ? "source" : "through";
 // The engine found a complete path; nobody has tried to break it yet.
 const engineLead = r => r.status === "needs_review" && !r.review && !r.decision && /^opengrep/.test(r.source_tool || "");
+const POC = { curl: "curl", http: "原始 HTTP", python: "Python", fetch: "fetch" };
+function pocBlock(poc) {
+  const forms = [{ kind: poc.kind, body: poc.body }];
+  if (poc.alt) forms.push({ kind: poc.alt_kind, body: poc.alt });
+  const box = h("pre", { class: "mono" }, forms[0].body);
+  const tabs = forms.length > 1 && h("div", { class: "row" }, forms.map((x, i) => h("button", { type: "button", class: i === 0 ? "on" : "", onclick: e => {
+    box.textContent = x.body;
+    [...e.currentTarget.parentNode.children].forEach(b => b.classList.toggle("on", b === e.currentTarget));
+  } }, POC[x.kind] || x.kind)));
+  return h("div", { class: "poc-box" },
+    h("div", { class: "row wrap" }, h("b", {}, poc.title || "PoC"), h("div", { class: "spacer" }), tabs),
+    box,
+    h("div", { class: "row" }, h("small", { class: "muted" }, "PoC 只用于已授权的测试，工具不会自动发送"), h("div", { class: "spacer" }),
+      btn("复制", async () => {
+        try { await navigator.clipboard.writeText(box.textContent); toast("已复制", "good"); }
+        catch { toast("复制失败，请手动选择", "bad"); }
+      })));
+}
+function exploitBlock(e, open) {
+  const route = e.route
+    ? h("button", { class: "quote", type: "button", onclick: () => open({ file: e.file, line: e.line }) }, h("code", {}, e.route))
+    : h("span", { class: "muted" }, e.route_unverified ? "路由未对上项目里的接口" : "不涉及路由");
+  return [h("dt", {}, "利用"), h("dd", {},
+    h("div", { class: "row wrap" }, route, e.route_unverified && chip("路由未能核对", "warn"), e.file_unverified && chip("位置未能核对", "warn")),
+    e.notes && h("p", { class: "muted" }, e.notes),
+    (e.params || []).length > 0 && h("ul", { class: "mono" }, e.params.map(p => h("li", {}, `${p.name}（${p.in || "?"}${p.type ? ` · ${p.type}` : ""}）${p.note ? `：${p.note}` : ""}`))),
+    e.dropped_params > 0 && h("p", { class: "c-warn" }, `${e.dropped_params} 个参数在源码里找不到，未采纳`),
+    e.poc && pocBlock(e.poc))];
+}
 
 export function showFinding(f, list, onChange) {
   let i = list.indexOf(f);
@@ -96,12 +125,16 @@ export function showFinding(f, list, onChange) {
       h("div", { class: "row wrap" }, statusChip(f.status), engineLead(f) && chip("引擎找到的链，还没有人复核", "warn"), sevChip(f.severity), f.cwe && chip(f.cwe), AUTH[f.auth] && chip(`生产：${AUTH[f.auth][0]}`, AUTH[f.auth][1]), f.auth_default && chip(`默认配置：${(AUTH[f.auth_default] || ["?"])[0]}`, "warn"), chip(KIND[f.kind] || f.kind)),
       h("h2", { class: "f-title" }, f.message),
       h("p", { class: "mono muted" }, f.rule_id, f.also ? ` · 同时命中 ${f.also.join("、")}` : ""),
+      f.review && f.review.plain && h("p", { class: "plain" }, f.review.plain),
+      !f.review && h("p", { class: "muted" }, "复核后在这里给出通俗说明"),
+      f.review && !f.review.plain && h("p", { class: "muted" }, "复核没有给出可核对的通俗说明"),
       h("dl", { class: "kv" },
         h("dt", {}, "项目"), h("dd", {}, f.project),
         h("dt", {}, "位置"), h("dd", { class: "mono" }, f.file, f.line ? `:${f.line}` : ""),
         h("dt", {}, "判定"), h("dd", {}, f.reason), h("dt", {}, "根因"), h("dd", {}, f.cause),
         f.impact && [h("dt", {}, "影响"), h("dd", {}, f.impact)],
         f.conditions && [h("dt", {}, "利用条件"), h("dd", {}, f.conditions)],
+        f.review && f.review.exploit && exploitBlock(f.review.exploit, open),
         f.fix && [h("dt", {}, "修复"), h("dd", {}, f.fix)],
         (f.entries || []).length > 0 && [h("dt", {}, "其他入口"), h("dd", { class: "mono" }, f.entries.map(e => h("div", {}, e)))],
         (f.lines || []).length > 0 && [h("dt", {}, "同处另有"), h("dd", { class: "mono" }, f.lines.map(n => h("button", { class: "quote", type: "button", onclick: () => open({ file: f.file, line: n }) }, `${f.file}:${n}`)))],

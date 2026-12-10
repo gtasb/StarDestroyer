@@ -11,6 +11,7 @@ report. A finding the audit agent made becomes confirmed only after surviving th
 import json
 import os
 import pathlib
+import re
 import time
 
 from . import agents, proc, records, store, verdict
@@ -28,16 +29,125 @@ SYSTEM = """你是独立的漏洞复核员。给你一条发现，你的任务�
 - uphold：读过代码后推翻不了，它是**真实可利用的漏洞**
 - refute：有具体代码能证明不成立。发现本身在说「不可利用」「已有防护」「仅供记录」的，也是 refute
 - uncertain：读了仍无法判断（说明还缺什么）
-uphold / refute 都要有 evidence。"""
+uphold / refute 都要有 evidence。
+
+结论为 uphold 时，还要给出两样东西：
+- plain：不超过 300 字的白话说明。写清攻击者控制了什么、这个值经过了哪里、最后能造成什么后果。读者是没读过这段代码的安全工程师，**不要用「污点」「汇聚点」「source」「sink」这类术语**；提到的参数名、方法名用反引号括起来（如 `orderId`、`OrderMapper.selectOrder`），并且必须真的出现在你核对过的代码里。
+- exploit：漏洞所在的路由（格式「方法 路径」，方法与路径都要和项目里的接口完全一致）、路由所在文件和行、注入参数（name 必须按源码原样写；in 是 query/body/path/header/cookie/form/multipart；type 是 sql/cmd/path/ssti/ssrf 等）、一份可直接复制的请求（poc.kind 用 curl/http/python/fetch，poc.body 是完整命令或请求；alt_kind/alt 给同一请求的另一种形式：Java/Go/PHP/Python 项目给 curl 和原始 HTTP，JavaScript/TypeScript 项目给 curl 和 fetch）。发现本身没有外部入口时（硬编码凭据、依赖的 CVE、只在内部调用的代码），route 留空，并在 notes 里写明原因，例如「不涉及路由：这是配置文件里的数据库口令」。PoC 只写文本，工具不会执行也不会发送。"""
 
 EVIDENCE = {"type": "array", "items": {"type": "object", "required": ["file", "line", "quote"], "properties": {
     "file": {"type": "string"}, "line": {"type": "integer"}, "quote": {"type": "string"}}}}
+_EXPLOIT = {"type": "object", "properties": {
+    "route": {"type": "string", "description": "「方法 路径」，与项目接口完全一致；没有外部入口就留空"},
+    "file": {"type": "string"}, "line": {"type": "integer"},
+    "params": {"type": "array", "items": {"type": "object", "required": ["name", "in"], "properties": {
+        "name": {"type": "string"}, "in": {"type": "string", "enum": ["query", "body", "path", "header", "cookie", "form", "multipart"]},
+        "type": {"type": "string"}, "note": {"type": "string"}}}},
+    "poc": {"type": "object", "required": ["kind", "title", "body"], "properties": {
+        "kind": {"type": "string", "enum": ["curl", "http", "python", "fetch"]}, "title": {"type": "string"},
+        "body": {"type": "string", "description": "完整、可直接复制的请求，不超过 4000 字"},
+        "alt_kind": {"type": "string", "enum": ["curl", "http", "python", "fetch"]},
+        "alt": {"type": "string", "description": "同一请求的另一种形式"}}},
+    "notes": {"type": "string", "description": "利用前提；route 为空时说明为什么"}}}
 SCHEMA = {"type": "object", "required": ["verdict", "reason", "evidence"], "properties": {
     "verdict": {"type": "string", "enum": list(VERDICTS)},
-    "reason": {"type": "string", "description": "不超过 150 字"}, "evidence": EVIDENCE}}
+    "reason": {"type": "string", "description": "不超过 150 字"}, "evidence": EVIDENCE,
+    "plain": {"type": "string", "description": "uphold 时给出，不超过 300 字"}, "exploit": _EXPLOIT}}
+
+_JARGON = re.compile(r"污点|汇聚点|taint|\bsources?\b|\bsinks?\b", re.I)
+_SOURCES = {"query", "body", "path", "header", "cookie", "form", "multipart"}
+_POC_KINDS = {"curl", "http", "python", "fetch"}
 
 
-def check(raw, root: str) -> dict | None:
+def _line(root: str, rel, line) -> str:
+    if not isinstance(rel, str) or not rel or not isinstance(line, int) or line < 1:
+        return ""
+    try:
+        p = agents.inside(root, rel)
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        return lines[line - 1] if line <= len(lines) else ""
+    except (ValueError, OSError):
+        return ""
+
+
+def _text(root: str, rel) -> str:
+    if not isinstance(rel, str) or not rel:
+        return ""
+    try:
+        return agents.inside(root, rel).read_text(encoding="utf-8", errors="replace")
+    except (ValueError, OSError):
+        return ""
+
+
+def _plain(raw, good: list[dict], root: str) -> str:
+    """A short explanation a non-reader of the code can follow; citations still hold it up."""
+    text = " ".join(str(raw or "").split())
+    if not text or len(text) > 300 or _JARGON.search(text):
+        return ""
+    cited = "\n".join(e.get("quote", "") + "\n" + _line(root, e.get("file"), e.get("line")) for e in good)
+    for token in re.findall(r"`([^`\n]{1,60})`", text):
+        if token.strip() and token.strip() not in cited:
+            return ""
+    return text
+
+
+def _poc(raw) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    kind, body = str(raw.get("kind") or ""), str(raw.get("body") or "")
+    if kind not in _POC_KINDS or not body.strip() or len(body) > 4000:
+        return None
+    out = {"kind": kind, "title": str(raw.get("title") or "")[:200], "body": body}
+    alt, alt_kind = str(raw.get("alt") or ""), str(raw.get("alt_kind") or "")
+    if alt.strip() and len(alt) <= 4000 and alt_kind in _POC_KINDS and alt_kind != kind:
+        out.update(alt=alt, alt_kind=alt_kind)
+    return out
+
+
+def _exploit(raw, root: str, files) -> dict | None:
+    """Keep only the parts that match the source: a route no endpoint has is dropped."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    rel, line = raw.get("file"), raw.get("line")
+    if _line(root, rel, line):
+        out.update(file=rel, line=line)
+    elif rel or line:
+        out["file_unverified"] = True
+    route = str(raw.get("route") or "").strip()
+    if route:
+        from . import endpoints
+        method, _, path = route.partition(" ")
+        if any(e["method"].upper() == method.upper() and e["path"] == path.strip() for e in endpoints.cached(root)):
+            out["route"] = route
+        else:
+            out["route"] = ""
+            out["route_unverified"] = True
+    source = _text(root, out.get("file")) if out.get("file") else "\n".join(_text(root, f) for f in files or ())
+    params, dropped = [], 0
+    for p in raw.get("params") if isinstance(raw.get("params"), list) else []:
+        if not isinstance(p, dict) or not str(p.get("name") or "").strip():
+            continue
+        name = str(p["name"]).strip()[:80]
+        if not re.search(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])", source):
+            dropped += 1
+            continue
+        where = p.get("in")
+        params.append({"name": name, "in": where if where in _SOURCES else "", "type": str(p.get("type") or "")[:40],
+                       "note": str(p.get("note") or "")[:300]})
+    if params:
+        out["params"] = params
+    if dropped:
+        out["dropped_params"] = dropped
+    if poc := _poc(raw.get("poc")):
+        out["poc"] = poc
+    notes = str(raw.get("notes") or "").strip()[:600]
+    if notes:
+        out["notes"] = notes
+    return out if any(k in out for k in ("file", "route", "params", "poc", "notes", "file_unverified", "route_unverified")) else None
+
+
+def check(raw, root: str, files=()) -> dict | None:
     """Normalise a verdict and keep only the citations that are really there."""
     if not isinstance(raw, dict) or raw.get("verdict") not in VERDICTS:
         return None
@@ -49,6 +159,13 @@ def check(raw, root: str) -> dict | None:
     if out["verdict"] != "uncertain" and not good:
         out["verdict"] = "uncertain"
         out["reason"] = f"结论没有可核对的证据，不采纳（原结论 {raw['verdict']}：{out['reason']}）"
+    if out["verdict"] == "uphold":
+        if plain := _plain(raw.get("plain"), good, root):
+            out["plain"] = plain
+        elif raw.get("plain"):
+            out["plain_unverified"] = True
+        if exploit := _exploit(raw.get("exploit"), root, files):
+            out["exploit"] = exploit
     return out
 
 
@@ -65,7 +182,7 @@ def _many(spec: dict) -> agents.Task:
         for x in raw.get("items") if isinstance(raw.get("items"), list) else []:
             if not isinstance(x, dict) or x.get("id") not in ids:
                 continue
-            one_ = check(x, root)
+            one_ = check(x, root, [s.get("file") for s in ids[x["id"]].get("trace") or []])
             if one_ is None:
                 errors.append(f"{x['id']} 需要 verdict(uphold|refute|uncertain)、reason、evidence")
             elif x["verdict"] != "uncertain" and not one_["evidence"]:
@@ -88,7 +205,7 @@ def task(spec: dict) -> agents.Task:
     root = spec["root"]
 
     def validate(raw):
-        got = check(raw, root)
+        got = check(raw, root, [s.get("file") for s in spec["rec"].get("trace") or []])
         if got is None:
             return None, "需要 verdict(uphold|refute|uncertain)、reason、evidence"
         if raw["verdict"] != "uncertain" and not got["evidence"]:
@@ -196,6 +313,10 @@ def apply_one(rec: dict, res: dict) -> None:
             rec["status"] = verdict.CONFIRMED
             rec["reason"] = f"agent 判为真实凭据：{res.get('what') or res['reason']}"
             rec["severity"] = res.get("severity") or rec["severity"]
+        elif rec.get("source_tool") in ("opengrep", "opengrep+tabby"):
+            # The chain was the engine's; a reviewer read the source and could not break it.
+            rec["status"] = verdict.CONFIRMED
+            rec["reason"] = "引擎的链经独立复核推翻不了"
         elif rec.get("source_tool") == "agent" or res.get("chain"):
             # Every step was checked against the source and a second agent could
             # not break it.
@@ -241,7 +362,7 @@ def record(path: str, verdicts: list[dict]) -> dict:
         if key not in known:
             refused.append({"key": key, "why": "不是当前待复核的发现（可能已复核，或代码已改）"})
             continue
-        got = check(v, path)
+        got = check(v, path, [s.get("file") for s in known[key].get("trace") or []])
         if not got:
             refused.append({"key": key, "why": "需要 verdict(uphold|refute|uncertain) 和 reason"})
             continue

@@ -6,7 +6,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 SQL 查询
+    message: SQL 注入：请求参数直接拼进 SQL 语句
     metadata:
       cwe: CWE-89
     pattern-sources:
@@ -137,7 +137,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入命令执行
+    message: 命令执行：请求参数拼进系统命令
     metadata:
       cwe: CWE-78
     pattern-sources:
@@ -254,7 +254,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 HTTP 请求（SSRF）
+    message: SSRF：服务端按请求参数发起请求
     metadata:
       cwe: CWE-918
     pattern-sources:
@@ -376,7 +376,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入文件路径
+    message: 路径穿越：请求参数决定读写哪个文件
     metadata:
       cwe: CWE-22
     pattern-sources:
@@ -501,7 +501,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入重定向地址
+    message: 开放重定向：请求参数决定跳转地址
     metadata:
       cwe: CWE-601
     pattern-sources:
@@ -616,7 +616,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入作为模板内容渲染（SSTI）
+    message: SSTI：请求参数被当作模板渲染
     metadata:
       cwe: CWE-1336
     pattern-sources:

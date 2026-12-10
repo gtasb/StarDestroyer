@@ -84,7 +84,7 @@ def render(family: str) -> str:
     spec = CATALOG[family]
     return rulebase.document([rulebase.rule(
         rule_id(family), spec["language"], spec["cwe"],
-        f"外部输入流入 {spec['why']} 数据访问 API", spec["sinks"], "$Q")])
+        "SQL 注入：请求参数直接拼进 SQL 语句", spec["sinks"], "$Q")])
 
 
 def propose(prof: dict, only: list[str] | None = None) -> list[dict]:

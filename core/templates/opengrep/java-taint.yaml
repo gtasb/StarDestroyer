@@ -6,7 +6,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 JDBC SQL 语句
+    message: SQL 注入：请求参数直接拼进 SQL 语句
     metadata:
       cwe: CWE-89
     pattern-sources:
@@ -71,7 +71,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 Runtime/ProcessBuilder 命令执行
+    message: 命令执行：请求参数拼进系统命令
     metadata:
       cwe: CWE-78
     pattern-sources:
@@ -132,7 +132,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 SpEL/OGNL 表达式解析
+    message: 表达式注入：请求参数作为表达式解析
     metadata:
       cwe: CWE-917
     pattern-sources:
@@ -194,7 +194,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 URL 连接（SSRF）
+    message: SSRF：服务端按请求参数发起请求
     metadata:
       cwe: CWE-918
     pattern-sources:
@@ -265,7 +265,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入反序列化
+    message: 反序列化：不可信数据被反序列化
     metadata:
       cwe: CWE-502
     pattern-sources:
@@ -330,7 +330,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入文件路径
+    message: 路径穿越：请求参数决定读写哪个文件
     metadata:
       cwe: CWE-22
     pattern-sources:
@@ -398,7 +398,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 XML 解析（默认允许外部实体）
+    message: XXE：XML 解析允许外部实体
     metadata:
       cwe: CWE-611
     pattern-sources:
@@ -460,7 +460,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入未转义写入响应
+    message: XSS：请求参数未转义就输出到页面
     metadata:
       cwe: CWE-79
     pattern-sources:
@@ -523,7 +523,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入重定向地址
+    message: 开放重定向：请求参数决定跳转地址
     metadata:
       cwe: CWE-601
     pattern-sources:

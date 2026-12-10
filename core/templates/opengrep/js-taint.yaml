@@ -6,7 +6,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 SQL 语句
+    message: SQL 注入：请求参数直接拼进 SQL 语句
     metadata:
       cwe: CWE-89
     pattern-sources:
@@ -151,7 +151,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入 NoSQL 查询（可注入操作符）
+    message: NoSQL 注入：请求参数拼进 NoSQL 查询
     metadata:
       cwe: CWE-943
     pattern-sources:
@@ -293,7 +293,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入命令执行
+    message: 命令执行：请求参数拼进系统命令
     metadata:
       cwe: CWE-78
     pattern-sources:
@@ -443,7 +443,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入代码执行
+    message: 代码执行：请求参数当作代码执行
     metadata:
       cwe: CWE-94
     pattern-sources:
@@ -580,7 +580,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入反序列化
+    message: 反序列化：不可信数据被反序列化
     metadata:
       cwe: CWE-502
     pattern-sources:
@@ -714,7 +714,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入服务端请求（SSRF）
+    message: SSRF：服务端按请求参数发起请求
     metadata:
       cwe: CWE-918
     pattern-sources:
@@ -862,7 +862,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入作为模板内容渲染（SSTI）
+    message: SSTI：请求参数被当作模板渲染
     metadata:
       cwe: CWE-1336
     pattern-sources:
@@ -1001,7 +1001,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入文件路径
+    message: 路径穿越：请求参数决定读写哪个文件
     metadata:
       cwe: CWE-22
     pattern-sources:
@@ -1151,7 +1151,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入未转义写入响应
+    message: XSS：请求参数未转义就输出到页面
     metadata:
       cwe: CWE-79
     pattern-sources:
@@ -1297,7 +1297,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入重定向地址
+    message: 开放重定向：请求参数决定跳转地址
     metadata:
       cwe: CWE-601
     pattern-sources:
@@ -1432,7 +1432,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 外部输入流入递归合并（原型链污染）
+    message: 原型链污染：请求参数合并进对象原型
     metadata:
       cwe: CWE-1321
     pattern-sources:
@@ -1570,7 +1570,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 地址栏、消息等外部输入写入 DOM（DOM XSS）
+    message: DOM XSS：地址栏或消息内容写进页面
     metadata:
       cwe: CWE-79
     pattern-sources:
@@ -1652,7 +1652,7 @@ rules:
     severity: ERROR
     options:
       interfile: true
-    message: 地址栏、消息等外部输入决定跳转地址（可为 javascript:）
+    message: 客户端跳转：地址栏或消息内容决定跳转地址
     metadata:
       cwe: CWE-601
     pattern-sources:
