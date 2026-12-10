@@ -56,13 +56,19 @@ def apply(records: list[dict]) -> list[dict]:
         if key in reviews:
             review.apply_one(r, reviews[key])
         d = said.get(key)
-        if not d:
-            continue
-        r["decision"] = d
-        r["reason"] = LABELS[d["verdict"]] + (f"：{d['note']}" if d.get("note") else "")
-        if d["verdict"] in HIDES:
-            r["status"] = "rejected"
-            hidden.append(r)
-        else:
-            r["status"] = "confirmed"
+        if d:
+            r["decision"] = d
+            r["reason"] = LABELS[d["verdict"]] + (f"：{d['note']}" if d.get("note") else "")
+            if d["verdict"] in HIDES:
+                r["status"] = "rejected"
+                hidden.append(r)
+            else:
+                r["status"] = "confirmed"
+        elif (r["status"] == "confirmed" and key not in reviews
+              and r.get("source_tool") in ("opengrep", "opengrep+tabby")):
+            # Old artifacts marked a complete engine trace confirmed. Nothing on
+            # disk changes; show it as what it is -- a lead nobody reviewed.
+            r["status"] = "needs_review"
+            r["evidence_level"] = "none"
+            r["reason"] = "引擎追出完整链，还没有人复核（旧结果）"
     return hidden

@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 __import__("os").environ["SCA_OSV"] = "0"  # offline
 
 import _env  # noqa: F401
-from core import decisions, epss, graph, nvd, pipeline, review, sca, sca_triage, toolset
+from core import audit, decisions, epss, graph, nvd, pipeline, projects, review, sca, sca_triage, toolset
 from core.engines import opengrep, tabby
 
 FAILED: list[str] = []
@@ -118,14 +118,16 @@ def suppression(tmp: pathlib.Path) -> None:
     prints = {f["fingerprint"] for f in base["top"]}
     check("two sinks in one file have distinct fingerprints", len(prints) == 2, prints)
 
-    real, ready = review.one, review.ready
+    real_several, real_ready = review.several, review.ready
     review.ready = lambda: (True, "")
-    review.one = lambda rec, root: {"verdict": "refute", "reason": "r", "evidence": [], "backend": "x", "model": "x"}
+    review.several = lambda recs, root, context="": [
+        {"verdict": "refute", "reason": "r", "evidence": [], "backend": "x", "model": "x"} for _ in recs]
     r = pipeline.scan(p1, "java", verify=True)
     check("a refute lowers a finding, it never removes it",
           r["reportable"] == 2 and r["status_counts"]["needs_review"] == 2, r["status_counts"])
     review.FILE.unlink()
-    check("and only as long as the review stands", pipeline.scan(p1, "java")["status_counts"]["confirmed"] == 2)
+    counts = pipeline.scan(p1, "java")["status_counts"]
+    check("and only as long as the review stands", counts["needs_review"] == 2 and counts["confirmed"] == 0, counts)
 
     decisions.put(base["top"][0]["suppress_key"], "false_positive", "checked")
     again = pipeline.scan(p1, "java")
@@ -133,19 +135,71 @@ def suppression(tmp: pathlib.Path) -> None:
           again["reportable"] == 1 and again["previously_rejected"] == 1, again["reportable"])
     recs = json.loads(pathlib.Path(again["artifacts"]["findings_json"]).read_text(encoding="utf-8"))
     check("suppressed finding stays on disk as rejected",
-          sorted(x["status"] for x in recs) == ["confirmed", "rejected"], recs)
+          sorted(x["status"] for x in recs) == ["needs_review", "rejected"], recs)
     check("suppression is counted", again["status_counts"]["rejected"] == 1, again["status_counts"])
     check("another project is untouched", pipeline.scan(p2, "java")["reportable"] == 2)
     put(tmp / "p1", {"C.java": JAVA % "" + "// edited below every trace line\n"})
     check("editing the file lifts the suppression", pipeline.scan(p1, "java")["reportable"] == 2)
-    review.one = lambda rec, root: {"verdict": "unavailable", "reason": "no key"}
+    review.several = lambda recs, root, context="": [{"verdict": "unavailable", "reason": "no key"} for _ in recs]
     r = pipeline.scan(p2, "java", verify=True)
     check("a review that did not happen changes nothing and is a gap",
-          r["status_counts"]["confirmed"] == 2 and r["complete"] is False, r["incomplete_reasons"])
+          r["status_counts"]["needs_review"] == 2 and r["complete"] is False, r["incomplete_reasons"])
     review.ready = lambda: (False, "没有配置模型")
     r = pipeline.scan(p2, "java", verify=True)
     check("no reviewer is a gap, not a pass", r["verification"]["unavailable"] == 2 and r["complete"] is False, r["verification"])
-    review.one, review.ready = real, ready
+    review.several, review.ready = real_several, real_ready
+
+
+def unreviewed(tmp: pathlib.Path) -> None:
+    """An engine trace is a lead: only a reviewer or a person turns it into a fact."""
+    src = put(tmp / "rev", {"C.java": JAVA % ""})
+    res = pipeline.scan(src, "java")
+    recs = pipeline.last_findings(src)
+    check("a complete engine trace is a lead, not a conclusion",
+          bool(recs) and all(r["status"] == "needs_review" and r["trace_complete"] for r in recs), recs[:1])
+
+    art = res["artifacts"]["findings_json"]
+    before = pathlib.Path(art).read_text(encoding="utf-8")
+    old = {**recs[0], "status": "confirmed", "evidence_level": "static", "reason": "Opengrep 语句级 trace 完整"}
+    for k in ("base", "review", "decision"):
+        old.pop(k, None)
+    decisions.apply([old])
+    check("an old engine 'confirmed' is shown as pending, not rewritten",
+          old["status"] == "needs_review" and old["evidence_level"] == "none" and "旧结果" in old["reason"], old)
+    check("and the artifact on disk is untouched",
+          pathlib.Path(art).read_text(encoding="utf-8") == before)
+    decisions.put(old["suppress_key"], "confirmed", "seen")
+    decisions.apply([old])
+    check("a person still outranks the engine", old["status"] == "confirmed")
+    decisions.put(old["suppress_key"], "")
+
+    store_dir = tmp / "store"
+    store_dir.mkdir()
+    real_store, real_findings = projects.STORE, projects.findings
+    projects.STORE = store_dir
+    complete = {"suppress_key": "k1", "rule_id": "java-sqli-jdbc-statement", "file": "C.java", "line": 5,
+                "status": "needs_review", "message": "SQL 注入：请求参数直接拼进 SQL 语句", "cwe": "CWE-89",
+                "severity": "high", "source_tool": "opengrep", "trace_complete": True,
+                "trace": [{"kind": "source", "file": "C.java", "line": 2, "text": "r.getParameter"},
+                          {"kind": "sink", "file": "C.java", "line": 5, "text": "executeQuery"}]}
+    broken = {**complete, "suppress_key": "k2", "trace_complete": False}
+    for rec, want in ((complete, ["review"]), (broken, ["chain"])):
+        projects.findings = lambda p, k, run="", _r=rec: [_r] if k == "sast" else []
+        kinds = [u["kind"] for u in audit.plan(src, ["review", "chain"]) if u["kind"] != "brief"]
+        check(f"the planner sends a {'complete' if want == ['review'] else 'broken'} chain to {want[0]}",
+              kinds == want, kinds)
+    projects.STORE, projects.findings = real_store, real_findings
+
+    calls = []
+    real_several, real_ready = review.several, review.ready
+    review.ready = lambda: (True, "")
+    review.several = lambda rs, root, context="": (calls.append(len(rs)) or [
+        {"verdict": "uncertain", "reason": "r", "evidence": [], "backend": "x", "model": "x"} for _ in rs])
+    batch = [{"suppress_key": f"b{i}", "rule_id": "r", "file": f"a/F{i}.java", "line": 1, "severity": "high",
+              "cwe": "CWE-89", "status": "needs_review", "source_tool": "opengrep", "trace": []} for i in range(6)]
+    out = review.run(batch, src)
+    check("six alike findings take two review sessions", calls == [5, 1] and out["uncertain"] == 6, (calls, out))
+    review.several, review.ready = real_several, real_ready
 
 
 def languages(tmp: pathlib.Path) -> None:
@@ -349,7 +403,7 @@ def main() -> int:
         pipeline.SCANS_DIR = tmp / "scans"
         decisions.FILE, review.FILE = tmp / "decisions.json", tmp / "reviews.json"
         toolset.rulegen.OUT_DIR = tmp / "rules"
-        for fn in (engine_failures, coverage, self_silencing, suppression, languages,
+        for fn in (engine_failures, coverage, self_silencing, suppression, unreviewed, languages,
                    call_graph, dependencies):
             print(f"-- {fn.__name__}")
             fn(tmp)

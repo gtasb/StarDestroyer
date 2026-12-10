@@ -116,6 +116,14 @@ def _chunks(items: list, n: int):
         yield items[i:i + n]
 
 
+def _trace_complete(rec: dict) -> bool:
+    """Did the engine trace run from an entry point to the sink? Old records have no flag."""
+    if "trace_complete" in rec:
+        return bool(rec["trace_complete"])
+    kinds = {s.get("kind") for s in rec.get("trace") or []}
+    return {"source", "sink"} <= kinds
+
+
 def plan(path: str, scope: list[str] | None = None) -> list[dict]:
     """Units of work for the current source and engine results, most valuable first."""
     scope = [k for k in ORDER if not scope or k in scope or k == "brief"]
@@ -139,6 +147,8 @@ def plan(path: str, scope: list[str] | None = None) -> list[dict]:
                 if r["rule_id"].startswith("ai-"):
                     alike.setdefault(r["rule_id"], []).append(r)
                     continue
+                if str(r.get("source_tool") or "").startswith("opengrep") and _trace_complete(r):
+                    continue  # a complete engine chain is a review's job, not a broken chain
                 unit("chain", f"{r['message']} {r['file']}:{r['line']}", [r["suppress_key"]],
                      sorted({s["file"] for s in r["trace"] if s.get("file")}), 1, finding=review.brief(r))
         for rs in alike.values():  # one rule's hits share their context: read once
@@ -198,10 +208,19 @@ def plan(path: str, scope: list[str] | None = None) -> list[dict]:
             unit("secret", f"{names[0]}{f' 等 {len(names)} 个文件' if len(names) > 1 else ''}（{len(part)} 处）", [f"{r['file']}:{r['line']}" for r in part], names,
                  6 if part[0]["severity"] == "low" else 3.5, secrets=part)
     if "review" in scope:
+        # The engine's complete trace is a lead: someone else has to try to break it.
+        groups: dict[tuple, list] = {}
         for r in open_:
-            if r["status"] == verdict.CONFIRMED and r.get("suppress_key"):
-                unit("review", f"{r['message']} {r['file']}:{r['line']}", [r["suppress_key"]],
-                     sorted({s["file"] for s in r["trace"] if s.get("file")}), 1, finding=review.brief(r))
+            if (r["status"] in (verdict.CONFIRMED, verdict.NEEDS_REVIEW) and r.get("suppress_key")
+                    and str(r.get("source_tool") or "").startswith("opengrep") and _trace_complete(r)):
+                groups.setdefault((r["file"].rsplit("/", 1)[0] if "/" in r["file"] else "", records.family(r)), []).append(r)
+        for rs in groups.values():
+            for part in _chunks(sorted(rs, key=lambda r: (r["file"], r["line"] or 0)), REVIEWS_PER_SESSION):
+                title = (f"{part[0]['message']}（{len(part)} 条，{part[0]['file'].rsplit('/', 1)[-1]} 等）" if len(part) > 1
+                         else f"{part[0]['message']} {part[0]['file']}:{part[0]['line']}")
+                unit("review", title, [r["suppress_key"] for r in part],
+                     sorted({s["file"] for r in part for s in r["trace"] if s.get("file")}), 1,
+                     findings=[review.brief(r) for r in part])
     if "hunt" in scope:
         data = load(path)
         # New or removed files make a new map; editing one does not.
@@ -852,12 +871,24 @@ def _work(u: dict, root: str) -> None:
     had = had if had.get("state") == "answered" else {}
     spent = dict(had.get("usage") or {})
     if u["kind"] == "review":
-        res = review.one({**u["finding"]}, root, _context(data))
-        usage.update(res.get("usage") or {})
-        if res["verdict"] == "unavailable":
-            return save(state="failed", error=res["reason"])
-        review.put(u["items"][0], res)
-        return save(state="done", note=res["reason"][:200], verdict=res["verdict"], reads=len(res.get("reads") or []))
+        recs = list(u.get("findings") or [])
+        keys = list(u.get("items") or [])
+        if not recs or len(recs) != len(keys):
+            return save(state="failed", error="复核单元里的发现和键对不上，重新规划后再试")
+        results = review.several(recs, root, _context(data))
+        for x in results:
+            for k in usage:
+                usage[k] += int((x.get("usage") or {}).get(k, 0))
+        good = [x for x in results if x["verdict"] != "unavailable"]
+        if not good:
+            return save(state="failed", error=results[0].get("reason") or "复核没有完成")
+        for key, x in zip(keys, results):
+            if x["verdict"] != "unavailable":
+                review.put(key, x)
+        said = {"uphold": "成立", "refute": "不成立", "uncertain": "不清楚"}
+        tally = [x["verdict"] for x in good]
+        note = " · ".join(f"{label} {tally.count(v)}" for v, label in said.items() if tally.count(v))
+        return save(state="done", note=note, verdict=good[0]["verdict"], reads=len(good[0].get("reads") or []))
     if had:  # the session was over, what came of it was not filed yet
         value = had["answer"]
         entry.update({k: had[k] for k in ("steps", "reads", "model", "subagents", "resumed") if k in had})

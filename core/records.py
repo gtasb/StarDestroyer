@@ -8,8 +8,8 @@ numbers, or the same root cause re-files every time the file shifts.
 import hashlib
 import pathlib
 
-# confirmed      static chain complete (or a dynamic repro was recorded)
-# needs_review   a path exists, controllability unproven
+# confirmed      a reviewer upheld it or a person confirmed it; never the engine alone
+# needs_review   a path exists, controllability unproven, or a complete engine trace nobody reviewed
 # needs_dynamic  chain crosses a library boundary
 # rejected       hidden by a human decision; kept on disk, never removed
 STATUSES = {"confirmed", "needs_review", "needs_dynamic", "rejected"}
@@ -93,6 +93,7 @@ def make(finding: dict, verd: dict, root: str) -> dict:
         "cwe": finding.get("cwe", ""),
         "trace": [{**s, "file": _rel(s["file"], root) if s.get("file") and root else s.get("file", "")}
                   for s in finding.get("trace") or []],
+        "trace_complete": bool(finding.get("trace_complete")),
         "source_tool": verd.get("source", ""),
     }
 

@@ -13,10 +13,11 @@ import os
 import pathlib
 import time
 
-from . import agents, proc, store, verdict
+from . import agents, proc, records, store, verdict
 
 FILE = pathlib.Path(__file__).resolve().parents[1] / ".work" / "reviews.json"
 VERDICTS = ("uphold", "refute", "uncertain")
+REVIEWS_PER_SESSION = 5
 
 SYSTEM = """你是独立的漏洞复核员。给你一条发现，你的任务是**尽力推翻它**，推翻不了才算成立。至少核实：
 1. 入口：参数是否真由外部控制？路由是否可达，是否有鉴权、过滤器、拦截器、参数校验？
@@ -131,6 +132,16 @@ def pending(records: list[dict]) -> list[dict]:
             and not r.get("decision") and not r.get("review") and r.get("source_tool") not in ("tabby", "secrets")]
 
 
+def _group(rec: dict) -> tuple:
+    """One layer's instances of one flaw are mostly the same code read again."""
+    f = rec.get("file", "")
+    return (f.rsplit("/", 1)[0] if "/" in f else "", records.family(rec))
+
+
+def _chunks(xs: list, n: int) -> list[list]:
+    return [xs[i:i + n] for i in range(0, len(xs), n)]
+
+
 def run(records: list[dict], root: str, max_items: int | None = None) -> dict:
     """Review what is pending, saving each verdict as it arrives."""
     from . import decisions
@@ -142,21 +153,28 @@ def run(records: list[dict], root: str, max_items: int | None = None) -> dict:
     if not ok:
         out.update(unavailable=len(todo[:cap]), error=why)
         return out
+    groups: dict[tuple, list] = {}
+    for rec in todo[:cap]:
+        groups.setdefault(_group(rec), []).append(rec)
+    jobs = [part for rs in groups.values() for part in _chunks(rs, REVIEWS_PER_SESSION)]
     fails = 0
-    for i, rec in enumerate(todo[:cap], 1):
-        proc.stage(f"复核 {i}/{min(len(todo), cap)}：{rec['file']}:{rec['line']}")
-        res = one(rec, root)
-        if res["verdict"] == "unavailable":
-            out["unavailable"] += 1
-            out["error"] = res["reason"]
+    for i, recs in enumerate(jobs, 1):
+        proc.stage(f"复核 {i}/{len(jobs)}：{recs[0]['file']}:{recs[0]['line']}")
+        results = several(recs, root)
+        for rec, res in zip(recs, results):
+            if res["verdict"] == "unavailable":
+                out["unavailable"] += 1
+                out["error"] = res["reason"]
+                continue
+            put(rec["suppress_key"], res)
+            out[{"uphold": "upheld", "refute": "refuted"}.get(res["verdict"], "uncertain")] += 1
+        if all(x["verdict"] == "unavailable" for x in results):
             fails += 1
             if fails >= 3:  # no key, no network: the rest would fail the same way
-                out["unavailable"] += min(len(todo), cap) - i
+                out["unavailable"] += sum(len(x) for x in jobs[i:])
                 break
-            continue
-        fails = 0
-        put(rec["suppress_key"], res)
-        out[{"uphold": "upheld", "refute": "refuted"}.get(res["verdict"], "uncertain")] += 1
+        else:
+            fails = 0
     decisions.apply(records)
     return out
 

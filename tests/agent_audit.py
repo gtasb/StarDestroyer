@@ -565,7 +565,8 @@ def reviews(tmp, dsh) -> None:
     check("clearing the decision brings the review back", recs[0]["status"] == "needs_review")
     review.FILE.unlink()
     decisions.apply(recs)
-    check("without a review the engine's verdict returns", recs[0]["status"] == "confirmed" and "review" not in recs[0])
+    check("without a review the engine's find stays pending, never confirmed",
+          recs[0]["status"] == "needs_review" and "review" not in recs[0])
     (src / "A.java").write_text((src / "A.java").read_text(encoding="utf-8") + "// x\n", encoding="utf-8")
     for i in range(6):
         (src / f"B{i}.java").write_text((src / "A.java").read_text(encoding="utf-8").replace("class A", f"class B{i}"), encoding="utf-8")
@@ -573,10 +574,10 @@ def reviews(tmp, dsh) -> None:
     recs = pipeline.last_findings(str(src))
     dsh.play(review={"die": "no"})
     out = review.run(recs, str(src))
-    check("after three failures the rest is not tried", len(dsh.log()[0]) == 3 and out["unavailable"] == 7, out)
-    check("failed reviews change nothing", all(r["status"] == "confirmed" for r in recs))
+    check("alike findings share a session and a failure stops the rest", len(dsh.log()[0]) == 2 and out["unavailable"] == 7, out)
+    check("failed reviews change nothing", all(r["status"] == "needs_review" for r in recs))
     os.environ["REVIEW_MAX"] = "2"
-    dsh.play(review=ok({"verdict": "uphold", "reason": "r", "evidence": ev}))
+    dsh.play(review=ok({"items": [{"id": "R1", **UP, "evidence": ev}, {"id": "R2", **UP, "evidence": ev}]}))
     r = pipeline.scan(str(src), verify=True)
     check("the cap is a gap", r["verification"]["skipped"] == 5 and any("未复核" in g for g in r["incomplete_reasons"]), r["incomplete_reasons"])
     os.environ.pop("REVIEW_MAX")

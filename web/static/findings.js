@@ -39,6 +39,8 @@ const BACKEND = { dsh: "agent 会话", host: "宿主 agent" };
 const authChip = r => [r.auth === "anonymous" && chip("免登录", "bad"), r.auth_default && chip(`默认配置：${{ anonymous: "免登录", login: "登录", permission: "权限" }[r.auth_default]}`, "warn", "只在默认或开发配置下成立，生产配置见鉴权")];
 const AUTH = { anonymous: ["免登录可利用", "bad"], login: ["需登录", "warn"], permission: ["需权限", "info"] };
 const role = kind => /sink/.test(kind) ? "sink" : /source|entry/.test(kind) ? "source" : "through";
+// The engine found a complete path; nobody has tried to break it yet.
+const engineLead = r => r.status === "needs_review" && !r.review && !r.decision && /^opengrep/.test(r.source_tool || "");
 
 export function showFinding(f, list, onChange) {
   let i = list.indexOf(f);
@@ -91,7 +93,7 @@ export function showFinding(f, list, onChange) {
     note.value = (f.decision && f.decision.note) || "";
     pos.textContent = `${i + 1} / ${list.length}`;
     put(head,
-      h("div", { class: "row wrap" }, statusChip(f.status), sevChip(f.severity), f.cwe && chip(f.cwe), AUTH[f.auth] && chip(`生产：${AUTH[f.auth][0]}`, AUTH[f.auth][1]), f.auth_default && chip(`默认配置：${(AUTH[f.auth_default] || ["?"])[0]}`, "warn"), chip(KIND[f.kind] || f.kind)),
+      h("div", { class: "row wrap" }, statusChip(f.status), engineLead(f) && chip("引擎找到的链，还没有人复核", "warn"), sevChip(f.severity), f.cwe && chip(f.cwe), AUTH[f.auth] && chip(`生产：${AUTH[f.auth][0]}`, AUTH[f.auth][1]), f.auth_default && chip(`默认配置：${(AUTH[f.auth_default] || ["?"])[0]}`, "warn"), chip(KIND[f.kind] || f.kind)),
       h("h2", { class: "f-title" }, f.message),
       h("p", { class: "mono muted" }, f.rule_id, f.also ? ` · 同时命中 ${f.also.join("、")}` : ""),
       h("dl", { class: "kv" },
@@ -178,7 +180,7 @@ export function findingsView({ project, kind = "", run = "", artifact }) {
     { label: "发现", cell: r => [h("div", { class: "t1" }, r.message), h("div", { class: "t2 mono" }, r.rule_id, authChip(r), (r.lines || []).length > 0 && chip(`同一方法另有 ${r.lines.length} 处`, "", `第 ${r.lines.join("、")} 行`))] },
     { label: "位置", cell: r => [h("div", { class: "mono t1 at", title: r.file }, r.file.split("/").pop(), r.line ? `:${r.line}` : ""), h("div", { class: "t2 mono dir", title: r.file }, r.file.split("/").slice(0, -1).join("/")), !project && h("div", { class: "t2" }, r.project)] },
     { label: "链", cell: r => `${(r.trace || []).length} 步`, class: "nw num" },
-    { label: "状态", cell: r => [r.shown !== "refuted" && statusChip(r.status), r.decision ? chip("人工", "", r.reason) : r.review && chip(`复核：${(REVIEW[r.review.verdict] || [r.review.verdict])[0]}`, (REVIEW[r.review.verdict] || [])[1], r.review.reason)], class: "nw" },
+    { label: "状态", cell: r => [r.shown !== "refuted" && statusChip(r.status), engineLead(r) && chip("引擎链", "", "引擎找到的链，还没有人复核"), r.decision ? chip("人工", "", r.reason) : r.review && chip(`复核：${(REVIEW[r.review.verdict] || [r.review.verdict])[0]}`, (REVIEW[r.review.verdict] || [])[1], r.review.reason)], class: "nw" },
   ];
   const grouping = () => check("按根因合并", !!st.group, v => set({ group: v ? "1" : "", cause: "" }), "一处缺失的检查往往在很多地方露头");
   function tools() {

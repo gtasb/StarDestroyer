@@ -1,10 +1,12 @@
 """Verdict logic. Hard rules, no LLM here.
 
 An LLM may explain a verdict; it may never produce one. Every status this
-module returns is derivable from engine output alone.
+module returns is derivable from engine output alone. The engine never returns
+`confirmed`: a complete trace is a lead, and only a reviewer's uphold or a
+person's decision confirms it.
 """
 
-CONFIRMED = "confirmed"
+CONFIRMED = "confirmed"          # a reviewer upheld it, or a person confirmed it -- never the engine alone
 NEEDS_REVIEW = "needs_review"
 NEEDS_DYNAMIC = "needs_dynamic"
 NO_FINDING = "no_finding"
@@ -25,8 +27,8 @@ def judge(opengrep_hit: dict | None, tabby_chain: dict | None, source_root: str)
 
     if og and og.get("trace_complete"):
         return {
-            "status": CONFIRMED,
-            "reason": "Opengrep 语句级 trace 完整",
+            "status": NEEDS_REVIEW,
+            "reason": "引擎追出完整链，等独立复核",
             "evidence": og.get("trace_path"),
             "source": "opengrep",
         }
