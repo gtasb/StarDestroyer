@@ -40,15 +40,38 @@ Web 控制台 / MCP 适配层（转发，无业务逻辑）
 
 ## 快速开始
 
-```bash
-pip install -r requirements.txt
-python web/run.py          # http://127.0.0.1:8770
+需要 Python 3.11+ 和 Node.js 18+；Java 17+ 只在用 Tabby 调用图或自动编译时需要。Windows 用 PowerShell，Linux / macOS 用 bash：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/setup.ps1
 ```
 
-审计 agent 需要 dsh：`npm install -g @deepseek-ai/dsh`，然后在控制台「设置」里选服务商、填 key。
-没有 dsh 时引擎照常可用，但断链、接口、CVE 可达性都没有人看，结果会标为不完整。
+```bash
+bash tools/setup.sh
+```
 
-外部工具（放在项目内 `.work/` 下即可自动发现，也可用环境变量指定）：
+脚本会检查版本、安装 Python 依赖，并按 [`tools/lock.json`](tools/lock.json) 把 Opengrep、Tabby jar、gitleaks、OpenSCA、ripgrep 下载到 `.work/`，逐个核对 SHA-256（不匹配会重下一次，仍不对就停下，不会把坏文件留下）。已经就位的跳过；`--skip-tools`（或 `-SkipTools`）只装 Python 依赖。`tools/lock.json` 里的版本和校验值需要随上游更新，改它即可。
+
+国内下载 GitHub 慢时加镜像参数，或在控制台「设置 → 引擎 → 下载镜像」里保存（配置键 `SD_TOOL_MIRROR`）。镜像地址形如 `https://ghproxy.net/https://github.com`，脚本会把官方地址里 `https://github.com/` 之后的部分接在镜像后面：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/setup.ps1 -Mirror https://ghproxy.net/https://github.com
+```
+
+```bash
+bash tools/setup.sh --mirror https://ghproxy.net/https://github.com
+```
+
+然后：
+
+1. `python web/run.py`，打开 http://127.0.0.1:8770。
+2. 「设置」里选服务商、填 key（或选本机模型）。没有 dsh 时引擎照常可用，但断链、接口、CVE 可达性没有人看，结果会标为不完整。
+3. 「项目」里添加 `demo/java`，点扫描。任务页能看到进度；完成后在「发现」页看结果，「agent 审计」页看复核和覆盖情况。
+4. `python tools/doctor.py` 逐项检查 Python、Node、Java、各工具、dsh 和模型配置，缺什么会给出修复办法。
+
+### 手动放置工具
+
+不运行安装脚本时，把文件放到下表的默认位置即可自动发现；也可以用环境变量指定：
 
 | 工具 | 环境变量 | 默认位置 |
 |---|---|---|
@@ -57,6 +80,8 @@ python web/run.py          # http://127.0.0.1:8770
 | OpenSCA CLI | `OPENSCA_BIN` | `.work/opensca/bin/opensca-cli` |
 | gitleaks（或 betterleaks） | `GITLEAKS_BIN` | 从 PATH 查找 |
 | ripgrep | `RG_BIN` | `.work/rg/rg`（Windows 为 `rg.exe`） |
+
+Tabby 需要和 jar 放在同一目录的 `rules/`；安装脚本会一起放好。
 
 可选：
 
@@ -76,6 +101,7 @@ python web/run.py          # http://127.0.0.1:8770
 | `AUDIT_INTERFILE_DEPTH` | 引擎跨文件追多深，默认 20 |
 | `SCAN_TESTS` | 测试代码默认忽略，`1` 一起审；项目设置可另选 |
 | `SCA_INDIRECT` | `0` 不扫间接依赖（依赖的依赖），默认扫；项目设置和单次扫描可另选 |
+| `SD_TOOL_MIRROR` | 安装脚本的 GitHub 加速地址，等价于设置页的「下载镜像」 |
 
 MCP 接入：`python adapters/mcp_server.py`（stdio），共 30 个工具。
 
@@ -110,6 +136,7 @@ web/           自托管控制台（server.py 接口，static/ 前端，无构�
 cli.py         JSON 进程边界，供宿主调用
 demo/          验证用靶子（含刻意保留的漏洞，见下方声明）
 tests/         并发、NVD 版本区间等离线用例
+tools/         一键安装、工具清单（lock.json）、环境检查
 references/    sink 目录、复核规则、盲区登记
 ```
 
@@ -266,6 +293,7 @@ python tests/testcode.py          # 默认忽略测试代码，不漏生产代�
 python tests/resume.py            # 断点续扫、任务继续、间接依赖开关，离线
 python tests/chat.py              # 项目对话：流式、停止、重启、续接、守卫，离线
 python tests/search.py            # 代码搜索：忽略文件无效、密钥文件搜不到、路径越界，离线，需 ripgrep
+python tests/setup.py             # 安装脚本：清单、镜像、校验值、压缩包越界，离线
 python tests/engine_gaps.py       # 引擎缺口由谁补、补完才关，OSV / NVD 回退，离线
 python tests/languages.py         # JS / TS / Vue 全链路，Java 自动编译
 python tests/nvd_ranges.py     # NVD 版本区间判定，离线

@@ -66,7 +66,19 @@ RULES = [
 
 def binary() -> str:
     """gitleaks, or betterleaks, which takes the same arguments."""
-    return os.environ.get("GITLEAKS_BIN") or shutil.which("gitleaks") or shutil.which("betterleaks") or ""
+    env = os.environ.get("GITLEAKS_BIN")
+    if env:
+        return env
+    found = shutil.which("gitleaks") or shutil.which("betterleaks")
+    if found:
+        return found
+    here = pathlib.Path(__file__).resolve()
+    for base in (here.parents[1], here.parents[2]):
+        for name in ("gitleaks.exe", "gitleaks"):
+            cand = base / ".work" / "gitleaks" / name
+            if cand.is_file():
+                return str(cand)
+    return ""
 
 
 def mask(v: str) -> str:

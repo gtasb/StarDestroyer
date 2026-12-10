@@ -1,0 +1,108 @@
+{
+  "updated": "2026-12-10",
+  "note": "下载地址与 SHA-256 需要随上游版本更新；改这里即可，安装脚本和 doctor 都不用动。",
+  "tools": {
+    "opengrep": {
+      "version": "2.1.0",
+      "windows": {
+        "url": "https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_windows_x86.zip",
+        "sha256": "de250811f7209619e4fdafff55e5f13cb24a70c9cb0ea86435c2c92393ea04ab",
+        "kind": "zip",
+        "extract": [
+          {"from": "opengrep.exe", "to": ".work/og200/bin/opengrep.exe"},
+          {"from": "*.dll", "to": ".work/og200/bin/"}
+        ],
+        "check": [
+          ".work/og200/bin/opengrep.exe",
+          ".work/og200/bin/libgcc_s_seh-1.dll",
+          ".work/og200/bin/libgmp-10.dll",
+          ".work/og200/bin/libpcre2-8-0.dll",
+          ".work/og200/bin/libstdc++-6.dll",
+          ".work/og200/bin/libwinpthread-1.dll",
+          ".work/og200/bin/libzstd-1.dll"
+        ]
+      },
+      "linux": {
+        "url": "https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_linux_x86",
+        "sha256": "158e47b3081a83d3f3f62bf7a437c149bd7a5993640e5218d49223ce1ca7416f",
+        "kind": "file",
+        "to": ".work/og200/bin/opengrep",
+        "check": [".work/og200/bin/opengrep"]
+      }
+    },
+    "tabby": {
+      "version": "2.0.1",
+      "windows": {
+        "url": "https://github.com/tabby-sec/tabby/releases/download/v2.0.1/tabby.zip",
+        "sha256": "d5d7a12381a665d5fcdf4841397eb3d0bd3577d428d3d19f097e6cb4e3cdb148",
+        "kind": "zip",
+        "extract": [
+          {"from": "tabby.jar", "to": ".work/tabby/dist/tabby.jar"},
+          {"from": "rules/*", "to": ".work/tabby/dist/"}
+        ],
+        "check": [".work/tabby/dist/tabby.jar", ".work/tabby/dist/rules/sinks.json"]
+      },
+      "linux": {
+        "url": "https://github.com/tabby-sec/tabby/releases/download/v2.0.1/tabby.zip",
+        "sha256": "d5d7a12381a665d5fcdf4841397eb3d0bd3577d428d3d19f097e6cb4e3cdb148",
+        "kind": "zip",
+        "extract": [
+          {"from": "tabby.jar", "to": ".work/tabby/dist/tabby.jar"},
+          {"from": "rules/*", "to": ".work/tabby/dist/"}
+        ],
+        "check": [".work/tabby/dist/tabby.jar", ".work/tabby/dist/rules/sinks.json"]
+      }
+    },
+    "gitleaks": {
+      "version": "8.30.1",
+      "windows": {
+        "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip",
+        "sha256": "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e",
+        "kind": "zip",
+        "extract": [{"from": "*gitleaks.exe", "to": ".work/gitleaks/gitleaks.exe"}],
+        "check": [".work/gitleaks/gitleaks.exe"]
+      },
+      "linux": {
+        "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+        "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+        "kind": "tar.gz",
+        "extract": [{"from": "*gitleaks", "to": ".work/gitleaks/gitleaks"}],
+        "check": [".work/gitleaks/gitleaks"]
+      }
+    },
+    "opensca": {
+      "version": "3.0.12",
+      "windows": {
+        "url": "https://github.com/XmirrorSecurity/OpenSCA-cli/releases/download/v3.0.12/opensca-cli-v3.0.12-windows-amd64.zip",
+        "sha256": "6282afe9e141e831021622754637abfdd4b7fc48329db771a2039c21cb557e57",
+        "kind": "zip",
+        "extract": [{"from": "opensca-cli.exe", "to": ".work/opensca/bin/opensca-cli.exe"}],
+        "check": [".work/opensca/bin/opensca-cli.exe"]
+      },
+      "linux": {
+        "url": "https://github.com/XmirrorSecurity/OpenSCA-cli/releases/download/v3.0.12/opensca-cli-v3.0.12-linux-amd64.tar.gz",
+        "sha256": "a05f321fc1928aee412e794b8f59c1d3cbd08c0b9390ff6f340e3c606d7266e6",
+        "kind": "tar.gz",
+        "extract": [{"from": "opensca-cli", "to": ".work/opensca/bin/opensca-cli"}],
+        "check": [".work/opensca/bin/opensca-cli"]
+      }
+    },
+    "ripgrep": {
+      "version": "16.0.0",
+      "windows": {
+        "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+        "sha256": "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931",
+        "kind": "zip",
+        "extract": [{"from": "*/rg.exe", "to": ".work/rg/rg.exe"}],
+        "check": [".work/rg/rg.exe"]
+      },
+      "linux": {
+        "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz",
+        "sha256": "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0",
+        "kind": "tar.gz",
+        "extract": [{"from": "*/rg", "to": ".work/rg/rg"}],
+        "check": [".work/rg/rg"]
+      }
+    }
+  }
+}

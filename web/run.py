@@ -14,4 +14,5 @@ import uvicorn
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8770
+    print("检查环境和工具：python tools/doctor.py")
     uvicorn.run("web.server:app", host="127.0.0.1", port=port, app_dir=str(ROOT))
