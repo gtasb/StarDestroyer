@@ -191,6 +191,20 @@ tbody tr:hover:has(.none) { background: transparent; }
 .task-log > summary b { font-weight: 600; }
 .task-log .pad { border-top: 1px solid var(--line); }
 
+/* ---- asset graph ---- */
+.assets { display: grid; grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "bar bar" "main side"; gap: 10px 14px; height: calc(100vh - 250px); min-height: 430px; }
+.assets-bar { grid-area: bar; }
+.assets-bar input[type="search"] { width: 230px; }
+.assets-main { grid-area: main; display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+.assets-body { position: relative; flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.assets-canvas { position: absolute; inset: 0; }
+.assets-canvas canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.assets-side { grid-area: side; min-height: 0; overflow: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.assets-side .chip { margin-right: 4px; }
+.assets-title { font-size: 14px; font-weight: 600; margin: 10px 0 2px; overflow-wrap: anywhere; }
+.assets-side h4 { margin-top: 14px; font-size: 13px; }
+.assets-side .quote code { display: block; }
+
 /* ---- misc pages ---- */
 .hit { padding: 12px 16px; border-top: 1px solid var(--line); }
 .hit small { display: block; color: var(--muted); overflow-wrap: anywhere; } .hit p { white-space: pre-wrap; margin-top: 6px; }
@@ -240,6 +254,8 @@ datalist { display: none; }
   .facets { border-right: 0; border-bottom: 1px solid var(--line); }
   .finding { height: auto; } .f-left { border-right: 0; } .code-slot { height: 60vh; }
   .set { grid-template-columns: minmax(0, 1fr); }
+  .assets { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; grid-template-areas: "bar" "main" "side"; height: auto; }
+  .assets-main { height: 62vh; min-height: 360px; } .assets-side { max-height: 42vh; }
 }
 @media (max-width: 640px) {
   #top { gap: 10px; padding: 0 12px; } #main { padding: 12px 12px 60px; } .brand { display: none; }

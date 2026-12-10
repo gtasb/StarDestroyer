@@ -5,6 +5,7 @@ import { chatView } from "./chat.js";
 import { auditDialog, auditView } from "./audit.js";
 import { interrupted, taskTable } from "./tasks.js";
 import { scanlogView } from "./scanlog.js";
+import { assetsView } from "./assets.js";
 
 const KINDS = ["sast", "secrets", "triage", "graph", "tabby"];
 const AGENT = "agent";
@@ -185,7 +186,7 @@ export function projectsPage(root) {
 
 // ---- detail page ----
 const scannedAny = p => p.runs.sast || p.audit.planned > 0;
-const TABS = [["overview", "概览"], ["agent", "agent 审计"], ["chat", "对话"], ["sast", "发现"], ["secrets", "硬编码"], ["triage", "依赖"], ["graph", "攻击面"], ["scanlog", "扫描日志"], ["tabby", "调用链"], ["history", "历史"]];
+const TABS = [["overview", "概览"], ["agent", "agent 审计"], ["chat", "对话"], ["sast", "发现"], ["secrets", "硬编码"], ["triage", "依赖"], ["graph", "攻击面"], ["scanlog", "扫描日志"], ["assets", "资产图"], ["tabby", "调用链"], ["history", "历史"]];
 const BADGE = { sast: "reportable", triage: "kept", graph: "endpoints", tabby: "chains" };
 const LABEL = { agent: "agent 审计", sast: "源码扫描", secrets: "硬编码", triage: "依赖筛选", graph: "攻击面", tabby: "调用链" };
 // Tab data lives while the project page is open; switching back shows it while a fresh read runs.
@@ -196,7 +197,7 @@ export function projectPage(root, pid, tab = "overview", run = "") {
   if (tabCache.pid !== pid) tabCache = { pid, tabs: {} };
   const head = h("div", { class: "p-head" }), tabs = h("nav", { class: "tabs", "aria-label": "项目" }), body = h("div", {}, loading());
   put(root, head, tabs, body);
-  let talk = null, scan = null;
+  let talk = null, scan = null, asset = null;
   let info = null, blank = false; // blank: no artifact on screen yet, so progress is worth redrawing
 
   async function load() {
@@ -242,6 +243,8 @@ export function projectPage(root, pid, tab = "overview", run = "") {
   async function draw() {
     if (tab !== "scanlog" && scan) { scan.stop(); scan = null; }
     if (tab === "scanlog") { scan = scanlogView(info.project); return put(body, scan.el); }
+    if (tab !== "assets" && asset) { asset.stop(); asset = null; }
+    if (tab === "assets") { asset = assetsView(info.project); return put(body, asset.el); }
     if (tab === "overview") return put(body, overview());
     if (tab === "history") return put(body, await history());
     if (tab === "agent") return put(body, auditView(info.project, load));
@@ -318,11 +321,11 @@ export function projectPage(root, pid, tab = "overview", run = "") {
 
   load();
   return {
-    stop: () => { if (talk) talk.stop(); if (scan) scan.stop(); },
+    stop: () => { if (talk) talk.stop(); if (scan) scan.stop(); if (asset) asset.stop(); },
     refresh: async ended => {
       if (ended && ended.some(t => t.project_id === pid)) tabCache.tabs = {};
       await load();
-      if (!run && ended && ended.some(t => t.project_id === pid && (t.kind === tab || tab === "history" || (["review", "audit"].includes(t.kind) && ["sast", "secrets", "agent", "triage", "graph"].includes(tab))))) draw();
+      if (!run && ended && ended.some(t => t.project_id === pid && (t.kind === tab || tab === "history" || (tab === "assets" && ["sast", "secrets", "triage", "graph", "audit", "review"].includes(t.kind)) || (["review", "audit"].includes(t.kind) && ["sast", "secrets", "agent", "triage", "graph"].includes(tab))))) draw();
     },
   };
 }

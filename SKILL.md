@@ -94,6 +94,10 @@ OBSERVED(5) > CONFIRMED(4) > DERIVED(3) > INFERRED(2) > REJECTED(1)
 当前赋值：SCA 依赖与 NVD 结果 = `OBSERVED`，端点正则 = `DERIVED`，
 能力/漏洞类别推断 = `INFERRED`，引擎确认的发现 = `CONFIRMED`。
 
+控制台的「资产图」标签页是只读视图：`core/assets.py` 把索引、端点审计结论、
+依赖筛选和现有发现即时拼成节点与边，不写 Kùzu；前端用 Canvas + 仓库自带的
+d3-force 画图，端点路径等被审字符串只作为文字绘制。
+
 - Maven 依赖按父 POM / BOM 还原版本，其余来自 OpenSCA（含间接依赖），没有 OpenSCA 时退化为构建文件解析。
 - N-day 走 NVD：CPE 字典解析 vendor → `virtualMatchString` 查 → CPE 版本区间判断。
 - 端点从源码提取（Spring / Flask / Go），按路径词推断功能。

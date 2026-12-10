@@ -16,11 +16,11 @@ Java / Kotlin / Python / Go / PHP / JavaScript / TypeScript / Vue / Svelte 源�
 | 硬编码 | gitleaks（云密钥、令牌、私钥）+ 自建规则（配置口令、写死的加密密钥）→ agent 判真假和用途；值一律打码 |
 | SCA 筛选 | CVSS/EPSS 确定性闸 → 剩下的由 agent 追链，给出可触达 / 不可触达 |
 | 知识库 | 文档按需检索，带出处返回，**不注入提示词** |
-| 资产图谱 | 应用 / 技术 / 版本 / 依赖 / N-day / 端点 / 功能 / 漏洞类别，节点带事实等级 |
+| 资产图谱 | 控制台的「资产图」：应用 / 模块 / 技术栈 / 端点 / 依赖；端点按审计结论着色（红 / 黄 / 绿 / 灰），依赖标出保留的 CVE，点节点看关联发现和源码 |
 | 复核 | 每条发现由另一个独立 agent 会话读源码尝试推翻，引用逐条核对；引擎追出的完整链在复核通过前也只是待复核，推翻只降为待复核，排除由人决定 |
 | 项目对话 | 随时就当前项目向 agent 提问：读源码、查发现、调引擎，流式回答，引用的文件位置可点开 |
 | 断点续扫 | 停掉或重启控制台后从断开处继续：引擎按段、agent 按单元和会话 |
-| 控制台 | 项目台账、后台任务（进度/取消/历史/继续）、扫描日志、发现复核、依赖、攻击面、调用链 |
+| 控制台 | 项目台账、后台任务（进度/取消/历史/继续）、扫描日志、资产图、发现复核、依赖、攻击面、调用链 |
 
 ## 架构
 
@@ -132,7 +132,7 @@ dsh --profile <name>
 core/          引擎、判定、规则生成、图谱、知识库（零 harness 依赖）
 adapters/      MCP 适配层（18 行，只做转发）
 dsh-plugin/    DeepSeek Harness bundle（Cordis 插件）
-web/           自托管控制台（server.py 接口，static/ 前端，无构建、无外部依赖）
+web/           自托管控制台（server.py 接口，static/ 前端，无构建、无 CDN）
 cli.py         JSON 进程边界，供宿主调用
 demo/          验证用靶子（含刻意保留的漏洞，见下方声明）
 tests/         并发、NVD 版本区间等离线用例
@@ -295,6 +295,7 @@ python tests/chat.py              # 项目对话：流式、停止、重启、�
 python tests/search.py            # 代码搜索：忽略文件无效、密钥文件搜不到、路径越界，离线，需 ripgrep
 python tests/setup.py             # 安装脚本：清单、镜像、校验值、压缩包越界，离线
 python tests/scanlog.py           # 扫描日志：阶段、引擎分段、agent 单元、清理，离线
+python tests/assets.py            # 资产图：节点/边、端点结论、依赖 CVE、XSS 安全，离线
 python tests/engine_gaps.py       # 引擎缺口由谁补、补完才关，OSV / NVD 回退，离线
 python tests/languages.py         # JS / TS / Vue 全链路，Java 自动编译
 python tests/nvd_ranges.py     # NVD 版本区间判定，离线
@@ -318,6 +319,8 @@ python tests/concurrency.py    # 资源池并发上限
 - 前端的 `node_modules`、构建产物、压缩文件、类型声明不审，数量显示在覆盖率里。
 - NVD 无 key 时限流 5 次/30 秒，依赖多的项目建图会慢。
 - 端点的功能标签按路径关键词推断，只用来排先后；结论以 agent 审计为准。
+- 资产图由现有结果即时生成，不落盘；端点上的发现按 `file:line` 关联，调用链中间经过的端点不会自动带出发现。节点超过 400 个时默认收起模块，只画应用、模块、技术栈和依赖。
+- `web/static/vendor/` 内的 d3-force（ISC）及其 quadtree / dispatch / timer 是仓库自带的发布文件，许可证同目录；页面不从 CDN 加载。
 - 代码导航是词法级的，不解析重载和泛型；agent 读源码补足。
 - Kùzu 不支持 `tabby.algo.*` 存储过程，路径搜索用普通 Cypher 模板。
 

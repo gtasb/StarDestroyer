@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from core import (agents, airules, audit, chat, config, decisions, gaps, hardcoded, intel, kb, ledger, logging, pipeline, pools, projects,
+from core import (agents, airules, assets, audit, chat, config, decisions, gaps, hardcoded, intel, kb, ledger, logging, pipeline, pools, projects,
                   providers, records, report, rg, rulebase, rulegen, sarif, sca, stages, toolset)
 from core.engines import opengrep, tabby
 from core.tasks import KINDS, manager
@@ -429,6 +429,12 @@ def code_search(pid: str, q: str = "") -> dict:
     if not res["ok"] and res["error"] == "没有安装 ripgrep":
         res["error"] = "没有安装 ripgrep，请运行一键安装脚本"
     return res
+
+
+@app.get("/api/projects/{pid}/assets")
+def asset_view(pid: str) -> dict:
+    p = projects.get(pid)
+    return assets.build(p) if p else NO_PROJECT
 
 
 EXPORTS = {"md": ("markdown", "text/markdown"), "sarif": ("sarif", "application/json"),
