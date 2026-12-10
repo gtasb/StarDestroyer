@@ -186,6 +186,10 @@ tbody tr:hover:has(.none) { background: transparent; }
 .ln.through { background: var(--mute-bg); } .ln.source { background: var(--info-bg); } .ln.sink { background: var(--bad-bg); }
 .ln.at i { color: var(--text); font-weight: 700; box-shadow: inset 3px 0 var(--accent); }
 .code-only { height: 100%; }
+.task-log { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+.task-log > summary { padding: 8px 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.task-log > summary b { font-weight: 600; }
+.task-log .pad { border-top: 1px solid var(--line); }
 
 /* ---- misc pages ---- */
 .hit { padding: 12px 16px; border-top: 1px solid var(--line); }

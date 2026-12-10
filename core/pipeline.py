@@ -85,8 +85,10 @@ def _engine(src: str, langs: list[str], extra: list[str]) -> dict:
         saved = checkpoint.Checkpoint(src, "sast", checkpoint.fingerprint(src), langs, hashlib.sha256(b"".join(text)).hexdigest(), opengrep.binary(), os.environ.get("AUDIT_INTERFILE_DEPTH") or opengrep.DEPTH, both, testcode.skipping(src))
         saved.total = len(parts)
         for i, (name, rules) in enumerate(parts, 1):
+            began = time.monotonic()
             got = saved.get(name)
-            if got is None:
+            resumed = got is not None
+            if not resumed:
                 proc.stage(f"污点扫描 {i}/{len(parts)}（{name}）" + (f"，接着上次的 {saved.resumed} 段" if saved.resumed else ""))
                 got = _deep(both, lambda at: opengrep.run_scan(src, rules=rules[0], also=[shadow.dir] if shadow.dir else [], extra_rules=rules[1:],
                                                                exclude=away, at=at))
@@ -98,6 +100,8 @@ def _engine(src: str, langs: list[str], extra: list[str]) -> dict:
                 if got.get("ok"):
                     saved.put(name, {k: got.get(k) for k in _KEEP})
             total = _merge(total, got)
+            proc.record(name, kind="engine", segment=name, seconds=round(time.monotonic() - began, 2),
+                        hits=len(got.get("findings") or []), resumed=resumed, ok=bool(got.get("ok")))
         total["resumed"] = saved.resumed
         if total["ok"]:
             saved.done()

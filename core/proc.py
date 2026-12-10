@@ -15,11 +15,12 @@ class Cancelled(BaseException):
 
 
 class Control:
-    def __init__(self, on_stage=None):
+    def __init__(self, on_stage=None, task_id: str = ""):
         self._event = threading.Event()
         self._lock = threading.Lock()
         self._pids: set[int] = set()
         self._on_stage = on_stage
+        self.task_id = task_id
 
     def cancel(self) -> None:
         self._event.set()
@@ -37,6 +38,16 @@ class Control:
         self.check()
         if self._on_stage:
             self._on_stage(text)
+        if self.task_id:
+            from . import stages
+            stages.record(self.task_id, text)
+
+    def record(self, text: str, **data) -> None:
+        """A structured entry for the scan log; does not change the current stage."""
+        self.check()
+        if self.task_id:
+            from . import stages
+            stages.record(self.task_id, text, kind=data.pop("kind", "event"), **data)
 
 
 _current: contextvars.ContextVar[Control | None] = contextvars.ContextVar("sd_control", default=None)
@@ -58,6 +69,13 @@ def stage(text: str) -> None:
     c = _current.get()
     if c:
         c.stage(text)
+
+
+def record(text: str, **data) -> None:
+    """Add a structured entry (engine segment and the like) to the scan log."""
+    c = _current.get()
+    if c:
+        c.record(text, **data)
 
 
 def run(argv: list[str], timeout: float, input: str | None = None, **kw) -> subprocess.CompletedProcess:

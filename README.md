@@ -20,7 +20,7 @@ Java / Kotlin / Python / Go / PHP / JavaScript / TypeScript / Vue / Svelte 源�
 | 复核 | 每条发现由另一个独立 agent 会话读源码尝试推翻，引用逐条核对；引擎追出的完整链在复核通过前也只是待复核，推翻只降为待复核，排除由人决定 |
 | 项目对话 | 随时就当前项目向 agent 提问：读源码、查发现、调引擎，流式回答，引用的文件位置可点开 |
 | 断点续扫 | 停掉或重启控制台后从断开处继续：引擎按段、agent 按单元和会话 |
-| 控制台 | 项目台账、后台任务（进度/取消/历史/继续）、发现复核、依赖、攻击面、调用链 |
+| 控制台 | 项目台账、后台任务（进度/取消/历史/继续）、扫描日志、发现复核、依赖、攻击面、调用链 |
 
 ## 架构
 
@@ -294,6 +294,7 @@ python tests/resume.py            # 断点续扫、任务继续、间接依赖�
 python tests/chat.py              # 项目对话：流式、停止、重启、续接、守卫，离线
 python tests/search.py            # 代码搜索：忽略文件无效、密钥文件搜不到、路径越界，离线，需 ripgrep
 python tests/setup.py             # 安装脚本：清单、镜像、校验值、压缩包越界，离线
+python tests/scanlog.py           # 扫描日志：阶段、引擎分段、agent 单元、清理，离线
 python tests/engine_gaps.py       # 引擎缺口由谁补、补完才关，OSV / NVD 回退，离线
 python tests/languages.py         # JS / TS / Vue 全链路，Java 自动编译
 python tests/nvd_ranges.py     # NVD 版本区间判定，离线

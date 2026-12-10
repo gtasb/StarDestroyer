@@ -14,7 +14,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import build, checkpoint, logging, proc, projects, store
+from . import build, checkpoint, logging, proc, projects, stages, store
 
 FILE = pathlib.Path(__file__).resolve().parents[1] / ".work" / "tasks" / "tasks.json"
 KEEP = 300
@@ -127,6 +127,7 @@ class Manager:
         done = sorted((t for t in self._items.values() if t["state"] not in LIVE), key=lambda t: t["created_ts"])
         for t in done[:-KEEP] if len(done) > KEEP else []:
             self._items.pop(t["id"], None)
+            stages.remove(t["id"])
         store.write(FILE, self._items)
 
     def _set(self, tid: str, **kw) -> None:
@@ -175,7 +176,7 @@ class Manager:
                 "label": KINDS[kind], "params": params, "state": "queued", "stage": "",
                 "created": _now(), "created_ts": time.time(),
             }
-            control = self._controls[tid] = proc.Control(lambda s: self._set(tid, stage=s))
+            control = self._controls[tid] = proc.Control(lambda s: self._set(tid, stage=s), tid)
             self._save()
             task = dict(self._items[tid])
             # The audit starts from what the engines found, so it waits for them.
@@ -285,6 +286,7 @@ class Manager:
             gone = [i for i, t in self._items.items() if t["state"] not in LIVE]
             for i in gone:
                 del self._items[i]
+                stages.remove(i)
             self._save()
         return {"ok": True, "removed": len(gone)}
 

@@ -915,14 +915,16 @@ def _work(u: dict, root: str) -> None:
         said = {"uphold": "成立", "refute": "不成立", "uncertain": "不清楚"}
         tally = [x["verdict"] for x in good]
         note = " · ".join(f"{label} {tally.count(v)}" for v, label in said.items() if tally.count(v))
-        return save(state="done", note=note, verdict=good[0]["verdict"], reads=len(good[0].get("reads") or []))
+        return save(state="done", note=note, verdict=good[0]["verdict"], reads=len(good[0].get("reads") or []),
+                    read_files=(good[0].get("reads") or [])[:60])
     if had:  # the session was over, what came of it was not filed yet
         value = had["answer"]
-        entry.update({k: had[k] for k in ("steps", "reads", "model", "subagents", "resumed") if k in had})
+        entry.update({k: had[k] for k in ("steps", "reads", "model", "subagents", "resumed", "read_files") if k in had})
     else:
         r = agents.run(spec(u, root, data))
         usage.update({k: r["usage"].get(k, 0) for k in usage})
-        entry.update(steps=r["steps"], reads=len(r["reads"]), model=r["model"], subagents=r.get("subagents", 0), resumed=bool(r.get("resumed")))
+        entry.update(steps=r["steps"], reads=len(r["reads"]), model=r["model"], subagents=r.get("subagents", 0),
+                     resumed=bool(r.get("resumed")), read_files=(r["reads"] or [])[:60])
         if not r["ok"]:
             return save(state="failed", error=r["error"])
         value = _clean(u, r["value"], root)

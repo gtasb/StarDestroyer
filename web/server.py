@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from core import (agents, airules, audit, chat, config, decisions, gaps, hardcoded, intel, kb, ledger, logging, pipeline, pools, projects,
-                  providers, records, report, rg, rulebase, rulegen, sarif, sca, toolset)
+                  providers, records, report, rg, rulebase, rulegen, sarif, sca, stages, toolset)
 from core.engines import opengrep, tabby
 from core.tasks import KINDS, manager
 
@@ -306,6 +306,22 @@ def audit_replan(pid: str) -> dict:
         return NO_PROJECT
     audit.refresh(p["path"])
     return {"ok": True, "planned_at": audit.load(p["path"]).get("planned_ts") or 0}
+
+
+@app.get("/api/projects/{pid}/scanlog")
+def scanlog(pid: str) -> dict:
+    p = projects.get(pid)
+    if not p:
+        return NO_PROJECT
+    tasks = []
+    for t in manager.list(pid)[:30]:
+        t = dict(t)
+        t["events"] = stages.events(t["id"])
+        tasks.append(t)
+    keep = ("id", "kind", "title", "state", "note", "error", "at", "seconds", "model", "reads", "read_files", "usage")
+    units = sorted(audit.load(p["path"])["units"].values(), key=lambda u: u.get("at", ""), reverse=True)[:200]
+    return {"ok": True, "tasks": tasks,
+            "units": [{k: u.get(k) for k in keep if u.get(k) not in (None, "", [])} for u in units]}
 
 
 class RuleId(BaseModel):
