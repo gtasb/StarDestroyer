@@ -447,6 +447,7 @@ def workflow(tmp, dsh) -> None:
     check("the project list can tell", s["complete"] and s["confirmed"] == 1, s)
     (pathlib.Path(root) / X).write_text(APP[X].replace("limit", "LIMIT"), encoding="utf-8")
     codeintel._CACHE.clear()
+    audit.refresh(root)  # what the "刷新" button does; reading progress never replans
     check("changed code is audited again", audit.progress(root)["left"] == 1, audit.progress(root)["by"]["sink"])
     check("a finding on changed code is not shown as current", audit.findings(root) == [])
 

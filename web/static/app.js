@@ -1,6 +1,6 @@
 import { $, api, closeAll, h, iconBtn, put, toast } from "./util.js";
 import { findingsPage, intelPage, kbPage, logsPage, overviewPage, rulesPage } from "./pages.js";
-import { projectPage, projectsPage } from "./projects.js";
+import { clearProjectCache, projectPage, projectsPage } from "./projects.js";
 import { settingsPage } from "./settings.js";
 import { tasksPage } from "./tasks.js";
 
@@ -26,6 +26,7 @@ theme(remembered() === "light" ? "light" : "dark");
 function route() {
   const [name = "", ...rest] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   if (page && page.stop) page.stop();
+  if (name !== "p") clearProjectCache();
   closeAll();
   const nav = name === "p" ? "projects" : name;
   document.querySelectorAll("#nav a").forEach(a => {

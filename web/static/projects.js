@@ -187,15 +187,19 @@ const scannedAny = p => p.runs.sast || p.audit.planned > 0;
 const TABS = [["overview", "概览"], ["agent", "agent 审计"], ["chat", "对话"], ["sast", "发现"], ["secrets", "硬编码"], ["triage", "依赖"], ["graph", "攻击面"], ["tabby", "调用链"], ["history", "历史"]];
 const BADGE = { sast: "reportable", triage: "kept", graph: "endpoints", tabby: "chains" };
 const LABEL = { agent: "agent 审计", sast: "源码扫描", secrets: "硬编码", triage: "依赖筛选", graph: "攻击面", tabby: "调用链" };
+// Tab data lives while the project page is open; switching back shows it while a fresh read runs.
+let tabCache = { pid: "", tabs: {} };
+export function clearProjectCache() { tabCache = { pid: "", tabs: {} }; }
 
 export function projectPage(root, pid, tab = "overview", run = "") {
+  if (tabCache.pid !== pid) tabCache = { pid, tabs: {} };
   const head = h("div", { class: "p-head" }), tabs = h("nav", { class: "tabs", "aria-label": "项目" }), body = h("div", {}, loading());
   put(root, head, tabs, body);
   let talk = null;
   let info = null, blank = false; // blank: no artifact on screen yet, so progress is worth redrawing
 
   async function load() {
-    const d = await attempt(api(`/api/projects/${pid}`)), list = d && await attempt(api("/api/projects"));
+    const [d, list] = await Promise.all([attempt(api(`/api/projects/${pid}`)), attempt(api("/api/projects"))]);
     if (!d || !list) {
       put(head); put(tabs);
       return put(body, empty("项目不存在", "可能已被删除", btn("回到项目列表", () => { location.hash = "#/projects"; })));
@@ -226,25 +230,39 @@ export function projectPage(root, pid, tab = "overview", run = "") {
   }
   const oldRun = () => run && h("div", { class: "gap info" }, `正在查看历史运行 ${run.replace(/\.json$/, "")}　`, h("a", { href: `#/p/${pid}/${tab}` }, "回到最新"));
 
+  function renderTab(a, deep, d) {
+    if (tab === "triage") return put(body, oldRun(), triageView(pid, a, deep || {}));
+    if (tab === "graph") return put(body, oldRun(), surfaceView(pid, a, deep || {}));
+    const meta = tab === "sast" ? coverage(a) : tab === "secrets" ? h("div", { class: "meta" }, `gitleaks ${a.by_engine.gitleaks} · 自建规则 ${a.by_engine.rules} · AI 规则 ${a.by_engine.ai || 0}${a.tests_skipped ? ` · 测试代码里另有 ${a.tests_skipped} 处，按设置忽略` : ""} · 值已打码，真假由 agent 判断（agent 审计的「硬编码判真伪」）`) : h("div", { class: "meta" }, `${a.mode === "web" ? "Web 入口" : "反序列化入口"} · 方法 ${a.graph.methods} · 调用边 ${a.graph.calls} · 多态边 ${a.graph.aliases ?? 0} · 最深 ${a.max_depth} 跳 · 候选链 ${a.chains_total ?? a.chains}`);
+    const owes = tab === "sast" && !run && agentOwes(info.project.audit);
+    put(body, oldRun(), meta, owes && h("p", { class: "c-warn" }, owes), findingsView({ project: info.project, kind: tab === "sast" && !run ? "sast,agent" : tab, run, artifact: owes ? { ...a, complete: false } : a }).el);
+  }
+
   async function draw() {
     if (tab === "overview") return put(body, overview());
     if (tab === "history") return put(body, await history());
     if (tab === "agent") return put(body, auditView(info.project, load));
     if (tab === "chat") return put(body, talk = chatView(info.project, run));
     if (!LABEL[tab]) return put(body, empty("没有这个页面", ""));
-    if (!blank) put(body, loading());
-    const d = await attempt(api(`/api/projects/${pid}/artifact/${tab}?run=${encodeURIComponent(run)}`));
+    const key = `${tab}\n${run}`, cached = tabCache.tabs[key];
+    if (cached) { blank = false; renderTab(cached.a, cached.deep, cached.d); }
+    else if (!blank) put(body, loading());
+    const [d, deep] = await Promise.all([
+      attempt(api(`/api/projects/${pid}/artifact/${tab}?run=${encodeURIComponent(run)}`)),
+      tab === "triage" || tab === "graph" ? attempt(api(`/api/projects/${pid}/audit`)) : Promise.resolve(null),
+    ]);
     const a = d && d.data;
-    blank = !a;
-    if (!a && tab === "sast" && info.project.audit.reportable) return put(body, findingsView({ project: info.project, kind: "agent" }).el);
-    if (!a) return put(body, run ? empty("这次运行的记录已不存在", "每类只保留最近 20 次") : none(tab));
-    const deep = tab === "triage" || tab === "graph" ? await attempt(api(`/api/projects/${pid}/audit`)) : null;
+    if (!a) {
+      if (!d && cached) return; // a read failed; keep what is on screen
+      blank = true;
+      delete tabCache.tabs[key];
+      if (tab === "sast" && info.project.audit.reportable) return put(body, findingsView({ project: info.project, kind: "agent" }).el);
+      return put(body, run ? empty("这次运行的记录已不存在", "每类只保留最近 20 次") : none(tab));
+    }
+    blank = false;
     a.covered = d.covered;
-    if (tab === "triage") return put(body, oldRun(), triageView(pid, a, deep || {}));
-    if (tab === "graph") return put(body, oldRun(), surfaceView(pid, a, deep || {}));
-    const meta = tab === "sast" ? coverage(a) : tab === "secrets" ? h("div", { class: "meta" }, `gitleaks ${a.by_engine.gitleaks} · 自建规则 ${a.by_engine.rules} · AI 规则 ${a.by_engine.ai || 0}${a.tests_skipped ? ` · 测试代码里另有 ${a.tests_skipped} 处，按设置忽略` : ""} · 值已打码，真假由 agent 判断（agent 审计的「硬编码判真伪」）`) : h("div", { class: "meta" }, `${a.mode === "web" ? "Web 入口" : "反序列化入口"} · 方法 ${a.graph.methods} · 调用边 ${a.graph.calls} · 多态边 ${a.graph.aliases ?? 0} · 最深 ${a.max_depth} 跳 · 候选链 ${a.chains_total ?? a.chains}`);
-    const owes = tab === "sast" && !run && agentOwes(info.project.audit);
-    put(body, oldRun(), meta, owes && h("p", { class: "c-warn" }, owes), findingsView({ project: info.project, kind: tab === "sast" && !run ? "sast,agent" : tab, run, artifact: owes ? { ...a, complete: false } : a }).el);
+    tabCache.tabs[key] = { a, deep: deep || {}, d };
+    renderTab(a, deep, d);
   }
 
   function coverage(a) {
@@ -299,6 +317,7 @@ export function projectPage(root, pid, tab = "overview", run = "") {
   return {
     stop: () => { if (talk) talk.stop(); },
     refresh: async ended => {
+      if (ended && ended.some(t => t.project_id === pid)) tabCache.tabs = {};
       await load();
       if (!run && ended && ended.some(t => t.project_id === pid && (t.kind === tab || tab === "history" || (["review", "audit"].includes(t.kind) && ["sast", "secrets", "agent", "triage", "graph"].includes(tab))))) draw();
     },

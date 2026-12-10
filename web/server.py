@@ -284,7 +284,7 @@ def artifact(pid: str, kind: str, run: str = "") -> dict:
     data = projects.load_artifact(p["path"], kind, run)
     file = run or pathlib.Path((projects.latest(p["path"]).get(kind) or {}).get("file") or "").name
     if not run and (data or {}).get("incomplete_reasons") and kind in gaps.ENGINES and not any(g["kind"] == kind and g["run"] == file for g in audit.load(p["path"])["engine_gaps"]):
-        audit.refresh(p["path"])
+        audit.refresh(p["path"], max_age=120)
     return {"ok": True, "data": data, "covered": [g for g in audit.load(p["path"])["engine_gaps"] if g["kind"] == kind and g["run"] == file]}
 
 
@@ -297,6 +297,15 @@ def audit_get(pid: str) -> dict:
     ok, why = agents.ready()
     return {"ok": True, **audit.progress(p["path"]), "endpoints": data["endpoints"], "reach": data["reach"],
             "ready": ok, "why": why, "label": providers.label()}
+
+
+@app.post("/api/projects/{pid}/audit/refresh")
+def audit_replan(pid: str) -> dict:
+    p = projects.get(pid)
+    if not p:
+        return NO_PROJECT
+    audit.refresh(p["path"])
+    return {"ok": True, "planned_at": audit.load(p["path"]).get("planned_ts") or 0}
 
 
 class RuleId(BaseModel):

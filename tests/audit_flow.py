@@ -197,6 +197,13 @@ def redundancy(tmp, dsh) -> None:
     check("not even when the engine's findings cut the rest differently", not regrouped, regrouped)
     p = audit.progress(root, ["sink"])
     check("and it still counts as done", p["by"]["sink"]["done"] == p["by"]["sink"]["total"] == 1, p["by"]["sink"])
+    real_plan, asked = audit.plan, []
+    audit.plan = lambda *a, **k: (asked.append(1) or real_plan(*a, **k))
+    audit.progress(root)
+    check("a progress request does not plan again", not asked, asked)
+    audit.refresh(root)
+    check("refresh is what plans", len(asked) == 1, asked)
+    audit.plan = real_plan
     (pathlib.Path(root) / T.X).write_text(T.APP[T.X] + "<!-- x -->\n", encoding="utf-8")
     codeintel._CACHE.clear()
     check("a changed file is judged again", [u["kind"] for u in audit.plan(root, ["sink"])].count("sink") == 1)

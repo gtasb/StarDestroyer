@@ -128,6 +128,7 @@ def plan(path: str, scope: list[str] | None = None) -> list[dict]:
     """Units of work for the current source and engine results, most valuable first."""
     scope = [k for k in ORDER if not scope or k in scope or k == "brief"]
     root, test = agents.base_of(path), testcode.skip(path)
+    idx = codeintel.index(path) if "sink" in scope or "hunt" in scope else None
     out: list[dict] = []
 
     def unit(kind, title, items, files, priority, **extra):
@@ -177,7 +178,7 @@ def plan(path: str, scope: list[str] | None = None) -> list[dict]:
         known = {(r["file"], r["line"]) for r in sast}
         judged = _sinks_judged(path, root)
         by: dict[str, list] = {}
-        for s in codeintel.sink_sites(path):
+        for s in codeintel.sink_sites(path, idx=idx):
             if (s["file"], s["line"]) not in known and f"{s['class']}:{s['line']}" not in judged.get(s["file"], ()):
                 by.setdefault(s["file"], []).append(s)
         heavy = {"cmd", "deserialization", "expression", "code_injection", "ssti", "nosqli"}
@@ -224,7 +225,7 @@ def plan(path: str, scope: list[str] | None = None) -> list[dict]:
     if "hunt" in scope:
         data = load(path)
         # New or removed files make a new map; editing one does not.
-        tree = _digest(root, sorted(codeintel.index(path).files))
+        tree = _digest(root, sorted(idx.files))
         unit("map", "规划自由审计", [], [], 7)
         out[-1]["id"] = _digest(root, "map", tree)
         for wave, title, when in ((1, "模仿已有规则写本项目的规则", 6.5), (2, "按新确认的发现写变体规则", 11)):
@@ -268,11 +269,41 @@ def summary(path: str) -> dict:
             **pipeline._counts(recs), **pipeline.standing(recs), "engine_gaps": d["engine_gaps"]}
 
 
-def refresh(path: str) -> None:
-    """Remember how much of the whole plan is done, whatever part of it was asked for."""
-    p, units, had = progress(path), plan(path), load(path)["units"]
-    state = engine_gaps.states(path, units, lambda u: had.get(u["id"], {}).get("state") == "done")
-    _update(path, lambda d: d.update(planned=p["total"], finished=p["done"], engine_gaps=state))
+def _zero_by() -> dict:
+    return {k: {"label": KINDS[k], "total": 0, "done": 0, "failed": 0} for k in ORDER}
+
+
+def _summarise(path: str, units: list[dict], data: dict) -> dict:
+    """The counts a progress request shows, worked out once at refresh time."""
+    by = _zero_by()
+    for u in units:
+        got = data["units"].get(u["id"], {}).get("state")
+        by[u["kind"]]["total"] += 1
+        if got == "done":
+            by[u["kind"]]["done"] += 1
+        elif got == "failed":
+            by[u["kind"]]["failed"] += 1
+    # Work that is done leaves the plan (a reviewed chain is no longer open): count it too.
+    ids, judged = {u["id"] for u in units}, _sinks_judged(path, agents.base_of(path))
+    for uid, u in data["units"].items():
+        if uid not in ids and u["kind"] in ("chain", "review", "secret", "gap", "sink") and u["state"] == "done" and not u.get("stale") \
+                and (u["kind"] != "sink" or set(u["items"]) <= judged.get(u.get("file") or u["title"].split("（", 1)[0], set())):
+            by[u["kind"]]["total"] += 1
+            by[u["kind"]]["done"] += 1
+    due = len(_due(path, data))
+    by["review"]["total"] += due
+    return {"by": by, "total": sum(b["total"] for b in by.values()), "done": sum(b["done"] for b in by.values()), "due": due}
+
+
+def refresh(path: str, max_age: float = 0) -> None:
+    """Remember how much of the whole plan is done; a progress request only reads it."""
+    if max_age > 0 and time.time() - (load(path).get("planned_ts") or 0) < max_age:
+        return
+    units, data = plan(path), load(path)
+    state = engine_gaps.states(path, units, lambda u: data["units"].get(u["id"], {}).get("state") == "done")
+    summary = _summarise(path, units, data)
+    _update(path, lambda d: d.update(planned=summary["total"], finished=summary["done"], engine_gaps=state,
+                                     plan_summary={k: summary[k] for k in ("by", "total", "done", "due")}, planned_ts=time.time()))
 
 
 def uncovered(path: str, kind: str, reasons: list[str]) -> list[str]:
@@ -290,28 +321,24 @@ def gaps(path: str) -> list[str]:
 
 
 def progress(path: str, scope: list[str] | None = None) -> dict:
-    data, units = load(path), plan(path, scope)
-    by = {k: {"label": KINDS[k], "total": 0, "done": 0, "failed": 0} for k in ORDER}
-    for u in units:
-        got = data["units"].get(u["id"], {}).get("state")
-        by[u["kind"]]["total"] += 1
-        if got == "done":
-            by[u["kind"]]["done"] += 1
-        elif got == "failed":
-            by[u["kind"]]["failed"] += 1
-    # Work that is done leaves the plan (a reviewed chain is no longer open): count it too.
-    ids, judged = {u["id"] for u in units}, _sinks_judged(path, agents.base_of(path))
-    for uid, u in data["units"].items():
-        if uid not in ids and u["kind"] in ("chain", "review", "secret", "gap", "sink") and u["state"] == "done" and not u.get("stale") \
-                and (u["kind"] != "sink" or set(u["items"]) <= judged.get(u.get("file") or u["title"].split("（", 1)[0], set())):
-            by[u["kind"]]["total"] += 1
-            by[u["kind"]]["done"] += 1
-    by["review"]["total"] += len(_due(path, data)) if not scope else 0
+    """The last plan's numbers. Refresh plans; opening a tab must not re-read the source."""
+    data = load(path)
+    saved = data.get("plan_summary") or {}
+    by = {k: dict(v) for k, v in (saved.get("by") or _zero_by()).items()}
+    for k in ORDER:
+        by.setdefault(k, {"label": KINDS[k], "total": 0, "done": 0, "failed": 0})
+    if scope:
+        mine = {k for k in ORDER if k in scope or k == "brief"}
+        for k in ORDER:
+            if k not in mine:
+                by[k].update(total=0, done=0, failed=0)
+        by["review"]["total"] = max(0, by["review"]["total"] - int(saved.get("due") or 0))
     total, done = sum(b["total"] for b in by.values()), sum(b["done"] for b in by.values())
     return {"by": by, "total": total, "done": done, "left": total - done, "usage": data["usage"], "brief": data["brief"],
             "areas": [{**a, **(data["coverage"].get(a["title"]) or {})} for a in data["areas"]], "excluded": data["excluded"], "engine_gaps": data["engine_gaps"],
             "rules": [{k: v for k, v in r.items() if k in ("id", "kind", "type", "title", "why", "severity", "hits", "wave", "cwe", "rule", "regex", "path", "product", "dependency")} for r in airules.load(path)],
-            "updated": data.get("updated"), "recent": sorted(data["units"].values(), key=lambda u: u.get("at", ""), reverse=True)[:60]}
+            "updated": data.get("updated"), "planned_at": data.get("planned_ts") or 0,
+            "recent": sorted(data["units"].values(), key=lambda u: u.get("at", ""), reverse=True)[:60]}
 
 
 # ---- what agents are asked ------------------------------------------------------

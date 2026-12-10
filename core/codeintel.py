@@ -10,7 +10,6 @@ import os
 import pathlib
 import re
 import threading
-import time
 
 from . import ledger, sfc, testcode
 from .profile import BUILT, _EXT, _walk
@@ -243,11 +242,11 @@ class File:
 
 
 class Index:
-    def __init__(self, root: str):
+    def __init__(self, root: str, files: list[pathlib.Path] | None = None):
         p = pathlib.Path(root).resolve()
         self.root = p if p.is_dir() else p.parent
         self.files: dict[str, File] = {}
-        for f in ([p] if p.is_file() else _walk(p)):
+        for f in (files if files is not None else ([p] if p.is_file() else _walk(p))):
             if (f.suffix.lower() not in SOURCE and f.suffix.lower() != ".xml") or BUILT.search(f.name):
                 continue
             try:
@@ -265,6 +264,7 @@ class Index:
                 self.methods.setdefault(m["name"], []).append(m)
             for s in f.statements:
                 self.statements.setdefault(s["id"], []).append(s)
+        self._sinks: dict[bool, list[dict]] = {}
 
     # ---- navigation ----
     def symbol(self, name: str) -> dict:
@@ -334,19 +334,36 @@ class Index:
         return {**m, "source": "\n".join(f"{i}\t{f.lines[i - 1][:300]}" for i in range(m["first"], min(m["end"], m["first"] + 300) + 1))}
 
 
-_CACHE: dict[str, tuple[float, Index]] = {}
+_CACHE: dict[str, tuple[tuple, Index]] = {}
 _LOCK = threading.Lock()
 
 
-def index(root: str, max_age: float = 120) -> Index:
-    key = str(pathlib.Path(root).resolve())
+def _signature(root: pathlib.Path, files: list[pathlib.Path]) -> tuple:
+    """Size and mtime of every candidate file: cheap to take, changes on any edit."""
+    rows = []
+    for f in files:
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        rows.append((f.relative_to(root).as_posix(), st.st_size, st.st_mtime_ns))
+    rows.sort()
+    return tuple(rows)
+
+
+def index(root: str) -> Index:
+    """The tree parsed, kept until a file it covers changes."""
+    p = pathlib.Path(root).resolve()
+    files = [p] if p.is_file() else list(_walk(p))
     with _LOCK:
-        at, idx = _CACHE.get(key, (0, None))
-        if idx is None or time.monotonic() - at > max_age:
-            idx = Index(root)
-            _CACHE[key] = (time.monotonic(), idx)
-            for old in sorted(_CACHE, key=lambda k: _CACHE[k][0])[:-4]:
-                del _CACHE[old]
+        sig = _signature(p if p.is_dir() else p.parent, files)
+        hit = _CACHE.get(str(p))
+        if hit and hit[0] == sig:
+            return hit[1]
+        idx = Index(root, files)
+        _CACHE[str(p)] = (sig, idx)
+        for old in list(_CACHE)[:-4]:
+            del _CACHE[old]
         return idx
 
 
@@ -400,27 +417,37 @@ SINKS = [
 _SINK_RX = [(c, w, lang, re.compile(rx)) for c, w, lang, rx in SINKS]
 
 
-def sink_sites(root: str, classes: set[str] | None = None) -> list[dict]:
+def sink_sites(root: str, classes: set[str] | None = None, idx: Index | None = None) -> list[dict]:
     """Every place dangerous APIs are used, mapper ${} included. Leads, not findings."""
-    idx, out, test = index(root), [], testcode.skip(root)
+    idx = idx or index(root)
+    test = testcode.skip(root)
+    # The scan depends on the tree and on whether test code is left out, nothing else.
+    key = test is testcode.is_test
+    if key not in idx._sinks:
+        idx._sinks[key] = _sink_sites(idx, test)
+    rows = idx._sinks[key]
+    return rows if classes is None else [s for s in rows if s["class"] in classes]
+
+
+def _sink_sites(idx: Index, test) -> list[dict]:
+    out = []
     for f in idx.files.values():
         if test(f.rel):
             continue
         for s in f.statements:
-            if classes is None or "sqli" in classes:
-                out += [{"class": "sqli", "cwe": "CWE-89", "file": f.rel, "line": r["line"],
-                         "code": f.lines[r["line"] - 1].strip()[:200], "in": f"{s['namespace'].rsplit('.', 1)[-1]}.{s['id']}",
-                         "kind": "mybatis"} for r in s["raw"]]
-        if f.lang == "java" and (classes is None or "sqli" in classes):  # annotation SQL: the string is blanked in code
+            out += [{"class": "sqli", "cwe": "CWE-89", "file": f.rel, "line": r["line"],
+                     "code": f.lines[r["line"] - 1].strip()[:200], "in": f"{s['namespace'].rsplit('.', 1)[-1]}.{s['id']}",
+                     "kind": "mybatis"} for r in s["raw"]]
+        if f.lang == "java":  # annotation SQL: the string is blanked in code
             out += [{"class": "sqli", "cwe": "CWE-89", "file": f.rel, "line": f.line(m.start()),
                      "code": f.lines[f.line(m.start()) - 1].strip()[:200], "in": "", "kind": "mybatis"}
                     for m in re.finditer(r"@(?:Select|Update|Insert|Delete)\s*\([^;]*?\$\{", f.text)]
-        if f.lang == "js" and (classes is None or "dom_xss" in classes):  # markup, not code
+        if f.lang == "js":  # markup, not code
             out += [{"class": "dom_xss", "cwe": "CWE-79", "file": f.rel, "line": f.line(m.start()),
                      "code": f.lines[f.line(m.start()) - 1].strip()[:200], "in": "", "kind": "template"}
                     for m in re.finditer(r"\sv-html\s*=|\{@html\s|\[innerHTML\]\s*=", f.text)]
         for cls, cwe, lang, rx in _SINK_RX:
-            if lang != f.lang or (classes is not None and cls not in classes):
+            if lang != f.lang:
                 continue
             for m in rx.finditer(f.code):
                 n = f.line(m.start())

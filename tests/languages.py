@@ -117,6 +117,14 @@ def navigating(tmp) -> None:
     kinds = {u["kind"] for u in audit.plan(root)}
     check("the agent gets sinks and endpoints to work on", {"brief", "sink", "endpoint"} <= kinds, kinds)
 
+    croot = put(tmp / "cache", {"a.js": "const x = eval(q);", "b.js": "const y = 1;"})
+    one = codeintel.index(croot)
+    check("an unchanged tree is parsed once", codeintel.index(croot) is one and codeintel.sink_sites(croot) is codeintel.sink_sites(croot))
+    (pathlib.Path(croot) / "b.js").write_text("function added() { return eval(q); }", encoding="utf-8")
+    two = codeintel.index(croot)
+    check("editing a file rebuilds the index", two is not one and "added" in {m["name"] for m in two.files["b.js"].methods}
+          and {"a.js", "b.js"} == {s["file"] for s in codeintel.sink_sites(croot)}, [m["name"] for m in two.files["b.js"].methods])
+
 
 def packages(tmp) -> None:
     root = put(tmp / "app", APP)

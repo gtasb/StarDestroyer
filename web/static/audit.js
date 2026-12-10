@@ -6,10 +6,15 @@ export const SCOPE = [
   ["sink", "sink 反向追链", "危险调用与 MyBatis ${}，反向追到入口"], ["endpoint", "接口审计", "逐个接口看鉴权、参数去向、越权等业务逻辑"],
   ["gap", "补引擎缺口", "引擎告警、没扫到的文件、没有结论的依赖：逐条由 agent 补上，补完缺口就关闭"],
   ["secret", "硬编码判真伪", "每个疑似凭据：是不是真的、能打开什么。agent 会读到所在文件，值会随源码发给模型；不想外发就勾掉"],
-  ["review", "复核引擎结论", "引擎判为已确认的，由另一个 agent 尝试推翻"],
+  ["review", "复核引擎结论", "引擎追出完整链的发现，由另一个 agent 尝试推翻"],
   ["hunt", "AI 自由审计", "引擎和线索都审完后再来一轮：先模仿已有规则写本项目的 SAST / 硬编码 / SCA 规则并重跑，再规划覆盖面，多个审计员带子 agent 深读、自己调引擎，覆盖复查员补漏，最后按新发现写变体规则。用量明显更大"],
 ];
 const k = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
+const ago = ts => {
+  if (!ts) return "还没有规划";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  return s < 90 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : s < 86400 ? `${Math.round(s / 3600)} 小时前` : `${Math.round(s / 86400)} 天前`;
+};
 
 export function auditDialog(project, done) {
   const scope = new Set(SCOPE.map(s => s[0]));
@@ -61,7 +66,9 @@ export function auditView(project, reload) {
       h("div", { class: "stats" }, stat("layers", `${d.done}/${d.total}`, "工作单元", d.left ? "warn" : "good"), stat("bug", project.audit.confirmed ?? 0, "agent 确认", "bad"), stat("eye", project.audit.needs_review ?? 0, "待复核", "warn"),
         stat("plug", Object.values(d.endpoints).filter(e => e.auth === "anonymous").length, "免登录接口（生产）", "info"), stat("globe", k(d.usage.in + d.usage.out), d.usage.cached ? `token · ${Math.round(d.usage.cached / Math.max(1, d.usage.in) * 100)}% 输入命中缓存` : "token")),
       h("div", { class: "cols" },
-        panel("进度", live ? h("span", { class: "chip info live" }, live.stage || "排队") : btn(d.done ? (d.left ? "继续" : "重新检查") : "开始审计", start, { kind: "primary", ico: "play" }),
+        panel("进度", h("div", { class: "row wrap" }, h("span", { class: "muted" }, `上次更新：${ago(d.planned_at)}`),
+          btn("刷新", async () => { if (await attempt(post(`/api/projects/${project.id}/audit/refresh`), "已重新规划")) load(); }, { ico: "refresh", disabled: !!live }),
+          live ? h("span", { class: "chip info live" }, live.stage || "排队") : btn(d.done ? (d.left ? "继续" : "重新检查") : "开始审计", start, { kind: "primary", ico: "play" })),
           h("div", { class: "pad" }, parts.length ? parts.map(bar) : h("p", { class: "muted" }, "没有可审计的内容"), d.left > 0 && h("p", { class: "c-warn" }, `还有 ${d.left} 个单元没有审，未报出不代表没有`))),
         panel("侦察结论", h("span", { class: "muted" }, d.label), brief ? h("div", { class: "pad brief" }, h("p", {}, brief.summary), h("h4", {}, "鉴权"), h("p", {}, brief.auth), brief.environments && [h("h4", {}, "各环境"), h("p", {}, brief.environments)],
           brief.anonymous.length > 0 && [h("h4", {}, `免登录路径 ${brief.anonymous.length}`), h("ul", { class: "mono" }, brief.anonymous.map(x => h("li", {}, x)))], brief.defenses && [h("h4", {}, "全局防护"), h("p", {}, brief.defenses)], brief.hotspots && [h("h4", {}, "值得深挖"), h("p", {}, brief.hotspots)],
