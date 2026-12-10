@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from core import (agents, airules, audit, chat, config, decisions, gaps, hardcoded, intel, kb, ledger, logging, pipeline, pools, projects,
-                  providers, records, report, rulebase, rulegen, sarif, sca, toolset)
+                  providers, records, report, rg, rulebase, rulegen, sarif, sca, toolset)
 from core.engines import opengrep, tabby
 from core.tasks import KINDS, manager
 
@@ -402,6 +402,17 @@ def airule_delete(pid: str, req: RuleId) -> dict:
 def file_read(pid: str, path: str) -> dict:
     p = projects.get(pid)
     return projects.read_source(p["path"], path) if p else NO_PROJECT
+
+
+@app.get("/api/projects/{pid}/search")
+def code_search(pid: str, q: str = "") -> dict:
+    p = projects.get(pid)
+    if not p:
+        return NO_PROJECT
+    res = rg.search(p["path"], q, max_results=200)
+    if not res["ok"] and res["error"] == "没有安装 ripgrep":
+        res["error"] = "没有安装 ripgrep，请运行一键安装脚本"
+    return res
 
 
 EXPORTS = {"md": ("markdown", "text/markdown"), "sarif": ("sarif", "application/json"),

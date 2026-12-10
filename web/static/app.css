@@ -176,6 +176,9 @@ tbody tr:hover:has(.none) { background: transparent; }
 .code-slot { min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
 .code { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .code-h { padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--muted); overflow-wrap: anywhere; }
+.code-search { padding: 6px 14px; border-bottom: 1px solid var(--line); max-height: 32%; overflow: auto; }
+.code-search input { flex: 1; min-width: 0; }
+.code-search .quote { padding: 3px 0 3px 8px; margin: 2px 0; }
 .code-b { overflow: auto; flex: 1; padding: 6px 0; }
 .ln { display: flex; font: 12.5px/1.65 var(--mono); width: max-content; min-width: 100%; }
 .ln i { flex: none; width: 56px; padding-right: 14px; text-align: right; font-style: normal; color: var(--muted); user-select: none; position: sticky; left: 0; background: var(--panel); }

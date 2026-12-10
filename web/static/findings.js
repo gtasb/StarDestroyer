@@ -2,6 +2,22 @@ import { api, attempt, btn, check, chip, debounce, drawer, empty, gapNote, h, ic
 import { askAbout } from "./chat.js";
 
 // ---- code viewer ----
+function searchPane(pid) {
+  const q = input({ type: "search", placeholder: "在项目中搜索", "aria-label": "在项目中搜索" });
+  const out = h("div", { class: "search-hits" });
+  async function go() {
+    const text = q.value.trim();
+    if (!text) return put(out, h("p", { class: "muted" }, "输入要搜索的文字"));
+    put(out, loading());
+    const d = await api(`/api/projects/${pid}/search?q=${encodeURIComponent(text)}`).catch(e => ({ ok: false, error: e.message }));
+    if (!d.ok) return put(out, empty("搜索不了", d.error));
+    put(out, d.hits.map(hit => h("button", { class: "quote", type: "button", onclick: () => showFile(pid, hit.file, hit.line) },
+      h("code", {}, `${hit.file}:${hit.line}`), h("small", {}, hit.text))),
+      d.hits.length ? h("p", { class: "muted" }, d.truncated ? "只显示前 200 条，把搜索收窄" : `共 ${d.hits.length} 条`) : h("p", { class: "muted" }, "没有匹配"));
+  }
+  q.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  return h("div", { class: "code-search" }, h("div", { class: "row" }, q, btn("搜索", go)), out);
+}
 const cache = new Map();
 export async function codeView(pid, path, line, marks = []) {
   const key = pid + "\n" + path;
@@ -22,6 +38,7 @@ export async function codeView(pid, path, line, marks = []) {
     h("i", {}, i + 1), h("code", {}, text || " ")));
   const box = h("div", { class: "code" },
     h("div", { class: "code-h mono" }, d.path, line ? `:${line}` : "", d.truncated && chip("文件过大，只显示开头", "warn")),
+    searchPane(pid),
     h("div", { class: "code-b" }, rows));
   requestAnimationFrame(() => { const at = rows[line - 1]; if (at) at.scrollIntoView({ block: "center" }); });
   return box;

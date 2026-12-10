@@ -14,7 +14,7 @@ import json  # noqa: E402
 import pathlib  # noqa: E402
 import re  # noqa: E402
 
-from core import agents, codeintel, endpoints  # noqa: E402
+from core import agents, codeintel, endpoints, rg  # noqa: E402
 
 LIMIT = 16_000
 
@@ -64,6 +64,17 @@ def sd_sinks(root: str, **kw) -> str:
     cls = kw.get("class", "")
     rows = codeintel.sink_sites(root, {cls} if cls else None)
     return "\n".join(f"[{s['class']}] {s['file']}:{s['line']} {s['in']}: {s['code']}" for s in rows[:200]) or "没有"
+
+
+def sd_grep(root: str, pattern: str, path: str = "", include: str = "", case_sensitive: bool = False, max_results: int = 200) -> str:
+    res = rg.search(root, pattern, path=path or root, include=include,
+                    case_sensitive=bool(case_sensitive), max_results=max_results)
+    if not res["ok"]:
+        return f"错误：{res['error']}，请使用 grep" if res["error"] == "没有安装 ripgrep" else f"错误：{res['error']}"
+    out = [f"{h['file']}:{h['line']}: {h['text']}" for h in res["hits"]]
+    if res["truncated"]:
+        out.append(f"（只显示前 {res['limit']} 条，把搜索收窄）")
+    return "\n".join(out) or "没有匹配"
 
 
 def sd_advisory(root: str, cve: str) -> str:
@@ -167,7 +178,7 @@ def sd_submit(root: str, **answer) -> str:
     return "已接受。任务完成，直接结束，不要再做别的。"
 
 
-TOOLS = {f.__name__: f for f in (sd_symbol, sd_callers, sd_implementations, sd_method, sd_endpoints, sd_sinks,
+TOOLS = {f.__name__: f for f in (sd_symbol, sd_callers, sd_implementations, sd_method, sd_endpoints, sd_sinks, sd_grep,
                                  sd_advisory, sd_findings, sd_opengrep, sd_callgraph, sd_deps, sd_submit)}
 
 

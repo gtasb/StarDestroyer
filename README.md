@@ -56,6 +56,7 @@ python web/run.py          # http://127.0.0.1:8770
 | Tabby v2 | `TABBY_JAR` | `.work/tabby/dist/tabby.jar` |
 | OpenSCA CLI | `OPENSCA_BIN` | `.work/opensca/bin/opensca-cli` |
 | gitleaks（或 betterleaks） | `GITLEAKS_BIN` | 从 PATH 查找 |
+| ripgrep | `RG_BIN` | `.work/rg/rg`（Windows 为 `rg.exe`） |
 
 可选：
 
@@ -152,11 +153,12 @@ references/    sink 目录、复核规则、盲区登记
   | 档位 | agent 能做什么 |
   |---|---|
   | `shell`（默认） | 读项目 + 跑命令，可主动调用 opengrep / gitleaks 等命令行工具；命令在 dsh 沙箱里，只能写空的临时工作区，环境里没有 API key |
-  | `readonly` | 只读守卫：没有 shell 和联网，只能 read / grep / glob 项目内的文件（密钥类文件除外）和本项目的导航工具 |
+  | `readonly` | 只读守卫：没有 shell 和联网，只能 read / grep / glob / sd_grep 项目内的文件（密钥类文件除外）和本项目的导航工具 |
   | `open` | 不设守卫，dsh 的全部工具可用，包括联网 |
 
   沙箱限制写，**不限制读**：`shell` / `open` 下，恶意源码若诱导成功，agent 能读到你的用户目录（含保存 key 的设置文件、`.ssh`），联网也不保证被拦。
   **审不可信来源的代码请用 `readonly`。** 提交的结论在会话外再核对一次，profile 里装的其它 `sd_*` 工具任何档位都不放行。
+- 代码搜索用 `sd_grep`（ripgrep）：被审项目的 `.gitignore`、`.rgignore`、`ripgreprc` 不会让它漏文件，`.env`、`.pem` 等密钥文件不会被搜索。没装 ripgrep 时它会明确报错，改用 grep。
 - 服务商来自已安装 dsh 的模型目录（DeepSeek、Anthropic、OpenAI、Google、OpenRouter 等四十多家），
   另加阿里云百炼、火山方舟、硅基流动、Ollama、LM Studio 和任意 OpenAI 兼容地址。设置页的「获取模型」向服务商的 `/models` 接口取最新列表；已存的 key 只发给它原来的地址。
 - **审计会把相关源码发给所选服务商**；不想外发就用本机模型。token 用量在「agent 审计」页，先用少量单元试。
@@ -263,6 +265,7 @@ python tests/audit_flow.py        # 审计的调度、落盘、重试、合并�
 python tests/testcode.py          # 默认忽略测试代码，不漏生产代码，离线，需 Opengrep 与 gitleaks
 python tests/resume.py            # 断点续扫、任务继续、间接依赖开关，离线
 python tests/chat.py              # 项目对话：流式、停止、重启、续接、守卫，离线
+python tests/search.py            # 代码搜索：忽略文件无效、密钥文件搜不到、路径越界，离线，需 ripgrep
 python tests/engine_gaps.py       # 引擎缺口由谁补、补完才关，OSV / NVD 回退，离线
 python tests/languages.py         # JS / TS / Vue 全链路，Java 自动编译
 python tests/nvd_ranges.py     # NVD 版本区间判定，离线

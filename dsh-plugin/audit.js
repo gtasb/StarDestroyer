@@ -51,9 +51,9 @@ function guard(exec) {
   // Unguarded, except that other people's bundles may not answer for the audit.
   if (ACCESS === 'open' && !exec.name.startsWith('sd_') && exec.name !== 'subagent') { reads++; return undefined }
   if (exec.name === 'read') { const why = refuse(args.file_path); if (!why) reads++; return why }
-  if (exec.name === 'grep' || exec.name === 'glob') {
+  if (exec.name === 'grep' || exec.name === 'glob' || exec.name === 'sd_grep') {
     if (exec.name === 'glob' && (path.isAbsolute(String(args.pattern)) || String(args.pattern).includes('..'))) return 'Use a relative pattern and pass path'
-    if (exec.name === 'grep' && /\.env|\.pem|\.key|id_rsa/i.test(String(args.include ?? ''))) return 'These files may hold secrets'
+    if (exec.name !== 'glob' && /\.env|\.pem|\.key|id_rsa/i.test(String(args.include ?? ''))) return 'These files may hold secrets'
     const why = refuse(args.path)
     if (!why) reads++
     return why
@@ -106,6 +106,7 @@ const TOOLS = [
   ['sd_method', 'Full source of the method around a line, annotations included. file is relative to the project root.', schema(['file', 'line'], { file: S, line: { type: 'integer' } })],
   ['sd_endpoints', 'HTTP endpoints of the project, filtered by path, file or feature.', schema([], { filter: S })],
   ['sd_sinks', 'Dangerous API call sites and MyBatis ${} in the project, optionally for one class: sqli, cmd, deserialization, expression, ssrf, path_traversal, xxe, code_injection, ssti, nosqli, dom_xss, prototype_pollution, postmessage.', schema([], { class: S })],
+  ['sd_grep', 'Text search with ripgrep over the project (or one path in it). The project\'s .gitignore / .rgignore do not hide files; secret files are never searched. path must be absolute and inside the project. include is a glob such as *.java. If ripgrep is not installed this returns an error; use grep instead.', schema(['pattern', 'path'], { pattern: S, path: S, include: S, case_sensitive: { type: 'boolean' }, max_results: { type: 'integer' } })],
   ['sd_advisory', 'What is known about a CVE.', schema(['cve'], { cve: S })],
 ]
 
