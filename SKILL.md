@@ -51,6 +51,8 @@ description: 代码审计 agent。在完整源码上追链：审接口、续追�
 | `submit_job` / `job_status` / `pool_stats` / `logs_tail` | 长任务、资源、日志 |
 
 Web 控制台：`python web/run.py` → http://127.0.0.1:8770
+扫描对话框可勾选红队模式：只审接口、断链、sink 和自由审计，复核只做严重和高危，跳过硬编码判真伪与低分依赖；
+未处理的单元会写进进度和导出说明，不算已覆盖。
 
 ## 流水线
 

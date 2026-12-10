@@ -226,14 +226,19 @@ def _closed(tasks: list[dict]) -> list[dict]:
 def projects_list() -> dict:
     live: dict[str, list] = {}
     last: dict[tuple, dict] = {}
+    redteam: dict[str, bool] = {}
+    scanned = ("sast", "secrets", "triage", "graph", "tabby", "audit")
     for t in manager.list():
         if t["state"] in ("queued", "running"):
             live.setdefault(t["project_id"], []).append(t)
         last.setdefault((t["project_id"], t["kind"]), t)
+        if t["project_id"] not in redteam and t["kind"] in scanned:
+            redteam[t["project_id"]] = bool((t.get("params") or {}).get("redteam"))
     out = projects.list_all()
     for p in out["projects"]:
         p["live"] = live.get(p["id"], [])
         p["last"] = {k: {"state": t["state"], "error": t.get("error")} for (pid, k), t in last.items() if pid == p["id"]}
+        p["redteam_last"] = redteam.get(p["id"], False)
     return out
 
 
@@ -284,7 +289,7 @@ def artifact(pid: str, kind: str, run: str = "") -> dict:
     data = projects.load_artifact(p["path"], kind, run)
     file = run or pathlib.Path((projects.latest(p["path"]).get(kind) or {}).get("file") or "").name
     if not run and (data or {}).get("incomplete_reasons") and kind in gaps.ENGINES and not any(g["kind"] == kind and g["run"] == file for g in audit.load(p["path"])["engine_gaps"]):
-        audit.refresh(p["path"], max_age=120)
+        audit.refresh(p["path"])  # this run's gap is not on record yet; do not throttle it
     return {"ok": True, "data": data, "covered": [g for g in audit.load(p["path"])["engine_gaps"] if g["kind"] == kind and g["run"] == file]}
 
 
@@ -351,7 +356,8 @@ def chats(pid: str) -> dict:
     if not projects.get(pid):
         return NO_PROJECT
     ok, why = agents.ready()
-    return {"ok": True, "chats": chat.listing(pid), "ready": ok, "why": why}
+    reuse = str(os.environ.get("CHAT_REUSE") or config.load().get("CHAT_REUSE") or "1").strip() != "0"
+    return {"ok": True, "chats": chat.listing(pid), "reuse": reuse, "ready": ok, "why": why}
 
 
 @app.post("/api/projects/{pid}/chats")
@@ -456,10 +462,18 @@ def export(pid: str, kind: str, fmt: str, run: str = ""):
     return PlainTextResponse(pathlib.Path(name).read_text(encoding="utf-8"), media_type=mime)
 
 
+def _redteam_last(pid: str) -> bool:
+    for t in manager.list():
+        if t["project_id"] == pid and t["kind"] in ("sast", "secrets", "triage", "graph", "tabby", "audit"):
+            return bool((t.get("params") or {}).get("redteam"))
+    return False
+
+
 def _export_now(p: dict, kind: str, fmt: str, mime: str):
     """What the page shows: engine and agent findings with reviews and decisions applied.
     The files of a run hold only what the engine said at the time."""
     path = p["path"]
+    red = _redteam_last(p["id"])
     art = projects.load_artifact(path, kind) if kind != "agent" else None
     leaks = projects.load_artifact(path, "secrets") if kind == "sast" else None
     if not art and not leaks and not (kind in ("sast", "agent") and audit.summary(path)):
@@ -468,6 +482,8 @@ def _export_now(p: dict, kind: str, fmt: str, mime: str):
     known = projects.findings(path, "secrets")
     if known:
         rows = hardcoded.scrub(rows, known, agents.base_of(path))
+    if red:
+        rows = [r for r in rows if r.get("severity") in ("critical", "high")]
     rows.sort(key=lambda r: (_STATE.get(r["status"], 9), _ORDER.get(r.get("severity") or "unknown", 4), r["file"], r["line"] or 0))
     gaps = audit.uncovered(path, kind, (art or {}).get("incomplete_reasons") or [])
     if kind == "sast" and not art:
@@ -477,11 +493,16 @@ def _export_now(p: dict, kind: str, fmt: str, mime: str):
     if kind != "tabby":
         gaps += audit.gaps(path)
     if fmt == "json":
-        text = json.dumps({"project": p["name"], "complete": not gaps, "incomplete_reasons": gaps, "findings": rows}, ensure_ascii=False, indent=2)
+        text = json.dumps({"project": p["name"], "redteam": red, "complete": not gaps, "incomplete_reasons": gaps, "findings": rows},
+                          ensure_ascii=False, indent=2)
     else:
         open_ = [r for r in rows if r["status"] != "rejected"]
-        text = (json.dumps(sarif.to_sarif(open_, gaps), ensure_ascii=False, indent=2) if fmt == "sarif"
-                else report.render(open_, p["name"], gaps, top=0))
+        if fmt == "sarif":
+            text = json.dumps(sarif.to_sarif(open_, (["红队模式：只包含严重和高危"] if red else []) + gaps), ensure_ascii=False, indent=2)
+        else:
+            text = report.render(open_, p["name"], gaps, top=0)
+            if red:
+                text = "> **红队模式：只包含严重和高危**\n\n" + text
     return PlainTextResponse(text, media_type=mime)
 
 
@@ -504,11 +525,12 @@ def findings(project_id: str = "", kind: str = "", run: str = "", status: str = 
     facets = {"status": {}, "severity": {}, "rule": {}, "cause": {}}
     out = []
     needle = q.lower().strip()
+    severities = {x.strip() for x in severity.split(",") if x.strip()}
     for r in rows:
         hit = {
             "status": not status or (r["status"] != "rejected" if status == "open" else r["shown"] == status),
             "cause": not cause or r["cause"] == cause,
-            "severity": not severity or (r.get("severity") or "unknown") == severity,
+            "severity": not severities or (r.get("severity") or "unknown") in severities,
             "rule": not rule or r["rule_id"] == rule,
         }
         if needle and needle not in f"{r['file']} {r['rule_id']} {r['message']} {r.get('cwe', '')}".lower():

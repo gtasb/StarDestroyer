@@ -183,7 +183,7 @@ export function showFinding(f, list, onChange) {
 
 // ---- list with facets ----
 export function findingsView({ project, kind = "", run = "", artifact }) {
-  const st = { status: "open", severity: "", rule: "", cause: "", group: "", q: "", page: 1, size: 50 };
+  const st = { status: "open", severity: project && project.redteam_last ? "critical,high" : "", rule: "", cause: "", group: "", q: "", page: 1, size: 50 };
   const sel = new Set();
   const facets = h("aside", { class: "facets" }), note = h("div", {}), bar = h("div", { class: "row" }), list = h("div", {}, loading());
   const search = input({ type: "search", placeholder: "搜索文件、规则、描述、CWE", oninput: debounce(e => set({ q: e.target.value })) });
@@ -242,7 +242,11 @@ export function findingsView({ project, kind = "", run = "", artifact }) {
     const open = Object.entries(data.facets.status).reduce((n, [k, v]) => n + (k === "rejected" ? 0 : v), 0);
     const quick = [["open", "未排除", open], ["", "全部", open + (data.facets.status.rejected || 0)]].map(([v, label, n]) =>
       h("button", { type: "button", class: st.status === v ? "on" : "", onclick: () => set({ status: v }) }, h("span", {}, label), h("b", {}, n)));
-    put(facets, facet("状态", "status", STATUS, quick), facet("严重度", "severity", SEV), facet("根因", "cause", null), facet("规则", "rule", null));
+    const redButton = project && project.redteam_last
+      ? h("button", { type: "button", class: st.severity === "critical,high" ? "on" : "", title: "红队模式的默认视图；再点一次看全部严重度",
+        onclick: () => set({ severity: st.severity === "critical,high" ? "" : "critical,high" }) }, h("span", {}, "红队：严重 + 高"))
+      : null;
+    put(facets, facet("状态", "status", STATUS, quick), facet("严重度", "severity", SEV, redButton), facet("根因", "cause", null), facet("规则", "rule", null));
     tools();
     if (data.groups) {
       return put(list, table({

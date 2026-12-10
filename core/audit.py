@@ -124,9 +124,13 @@ def _trace_complete(rec: dict) -> bool:
     return {"source", "sink"} <= kinds
 
 
-def plan(path: str, scope: list[str] | None = None) -> list[dict]:
-    """Units of work for the current source and engine results, most valuable first."""
-    scope = [k for k in ORDER if not scope or k in scope or k == "brief"]
+def plan(path: str, scope: list[str] | None = None, redteam: bool = False) -> list[dict]:
+    """Units of work for the current source and engine results, most valuable first.
+
+    Red team mode keeps the paths that lead to severe findings and drops the
+    quiet, expensive work (credential triage, low-score dependencies, their gaps).
+    """
+    scope = [k for k in ORDER if (not scope or k in scope or k == "brief") and not (redteam and k == "secret")]
     root, test = agents.base_of(path), testcode.skip(path)
     idx = codeintel.index(path) if "sink" in scope or "hunt" in scope else None
     out: list[dict] = []
@@ -161,7 +165,9 @@ def plan(path: str, scope: list[str] | None = None) -> list[dict]:
         groups: dict[tuple, list] = {}
         for row in tri.get("kept", []):
             # A guessed version is settled first (see gaps): judging CVEs of the wrong one is wasted.
-            if not row.get("guessed") and (row.get("usage") not in ("indirect", "transitive") or (row.get("cvss") or 0) >= 9 or (row.get("percentile") or 0) >= 0.95):
+            urgent = (row.get("cvss") or 0) >= 9 or (row.get("percentile") or 0) >= 0.95
+            if not row.get("guessed") and (urgent if redteam else
+                                           (row.get("usage") not in ("indirect", "transitive") or urgent)):
                 groups.setdefault((row.get("group") or row["dependency"], row["version"]), []).append(row)
         for (group, version), rows in groups.items():
             rows.sort(key=lambda r: (-(r.get("cvss") or 0), -(r.get("percentile") or 0)))
@@ -200,6 +206,10 @@ def plan(path: str, scope: list[str] | None = None) -> list[dict]:
                      1.5 if hot else 2.5, endpoints=[{k: e[k] for k in ("method", "path", "line", "features")} for e in part], file=file)
     if "gap" in scope:
         for g in engine_gaps.units(path):
+            # The quiet dependencies are exactly what red team mode left out; their
+            # gaps cannot feed a severe verdict.
+            if redteam and g["gap"]["type"] == "deps":
+                continue
             unit("gap", g["title"], g["items"], g["files"], 2.2 if g["gap"]["type"] == "files" else 1.2, gap=g["gap"])
     if "secret" in scope:
         todo = [r for r in projects.findings(path, "secrets") if r["status"] == verdict.NEEDS_REVIEW and r.get("suppress_key") and not r.get("decision") and not r.get("review")]
@@ -212,6 +222,8 @@ def plan(path: str, scope: list[str] | None = None) -> list[dict]:
         # The engine's complete trace is a lead: someone else has to try to break it.
         groups: dict[tuple, list] = {}
         for r in open_:
+            if redteam and r.get("severity") not in ("critical", "high"):
+                continue
             if (r["status"] in (verdict.CONFIRMED, verdict.NEEDS_REVIEW) and r.get("suppress_key")
                     and str(r.get("source_tool") or "").startswith("opengrep") and _trace_complete(r)):
                 groups.setdefault((r["file"].rsplit("/", 1)[0] if "/" in r["file"] else "", records.family(r)), []).append(r)
@@ -263,9 +275,11 @@ def summary(path: str) -> dict:
     if not d["units"]:
         return {}
     recs = findings(path)
+    untreated = int((d.get("plan_summary") or {}).get("untreated_total") or 0)
     return {"planned": d.get("planned", 0), "finished": d.get("finished", 0), "reportable": len(recs), "at": d.get("updated", ""),
-            "complete": bool(d.get("planned")) and d.get("finished") == d.get("planned"),
-            "gaps": max(0, d.get("planned", 0) - d.get("finished", 0)),
+            "complete": bool(d.get("planned")) and d.get("finished") == d.get("planned") and not untreated,
+            "gaps": max(0, d.get("planned", 0) - d.get("finished", 0)) + untreated,
+            "redteam": bool(d.get("redteam")), "untreated": untreated,
             **pipeline._counts(recs), **pipeline.standing(recs), "engine_gaps": d["engine_gaps"]}
 
 
@@ -273,7 +287,17 @@ def _zero_by() -> dict:
     return {k: {"label": KINDS[k], "total": 0, "done": 0, "failed": 0} for k in ORDER}
 
 
-def _summarise(path: str, units: list[dict], data: dict) -> dict:
+def _untreated(path: str) -> dict:
+    """What a full plan has and red team mode leaves out, by kind."""
+    kept = {u["id"] for u in plan(path, redteam=True)}
+    out: dict[str, int] = {}
+    for u in plan(path):
+        if u["id"] not in kept:
+            out[u["kind"]] = out.get(u["kind"], 0) + 1
+    return out
+
+
+def _summarise(path: str, units: list[dict], data: dict, untreated: dict | None = None) -> dict:
     """The counts a progress request shows, worked out once at refresh time."""
     by = _zero_by()
     for u in units:
@@ -290,20 +314,30 @@ def _summarise(path: str, units: list[dict], data: dict) -> dict:
                 and (u["kind"] != "sink" or set(u["items"]) <= judged.get(u.get("file") or u["title"].split("（", 1)[0], set())):
             by[u["kind"]]["total"] += 1
             by[u["kind"]]["done"] += 1
-    due = len(_due(path, data))
+    due = len(_due(path, data, redteam=bool(data.get("redteam"))))
     by["review"]["total"] += due
-    return {"by": by, "total": sum(b["total"] for b in by.values()), "done": sum(b["done"] for b in by.values()), "due": due}
+    untreated = untreated or {}
+    return {"by": by, "total": sum(b["total"] for b in by.values()), "done": sum(b["done"] for b in by.values()), "due": due,
+            "untreated": untreated, "untreated_total": sum(untreated.values())}
 
 
-def refresh(path: str, max_age: float = 0) -> None:
+def refresh(path: str, max_age: float = 0, redteam: bool | None = None) -> None:
     """Remember how much of the whole plan is done; a progress request only reads it."""
-    if max_age > 0 and time.time() - (load(path).get("planned_ts") or 0) < max_age:
+    data = load(path)
+    changed = redteam is not None and bool(redteam) != bool(data.get("redteam"))
+    if redteam is not None:
+        _update(path, lambda d: d.update(redteam=bool(redteam)))
+        data["redteam"] = bool(redteam)
+    redteam = bool(data.get("redteam"))
+    if max_age > 0 and not changed and time.time() - (data.get("planned_ts") or 0) < max_age:
         return
-    units, data = plan(path), load(path)
-    state = engine_gaps.states(path, units, lambda u: data["units"].get(u["id"], {}).get("state") == "done")
-    summary = _summarise(path, units, data)
+    units = plan(path, redteam=redteam)
+    untreated = _untreated(path) if redteam else {}
+    state = engine_gaps.states(path, units, lambda u: data["units"].get(u["id"], {}).get("state") == "done", redteam=redteam)
+    summary = _summarise(path, units, data, untreated)
     _update(path, lambda d: d.update(planned=summary["total"], finished=summary["done"], engine_gaps=state,
-                                     plan_summary={k: summary[k] for k in ("by", "total", "done", "due")}, planned_ts=time.time()))
+                                     plan_summary={k: summary[k] for k in ("by", "total", "done", "due", "untreated", "untreated_total")},
+                                     planned_ts=time.time()))
 
 
 def uncovered(path: str, kind: str, reasons: list[str]) -> list[str]:
@@ -317,7 +351,10 @@ def gaps(path: str) -> list[str]:
     s = summary(path)
     if not s:
         return ["没有做 agent 审计：引擎追不到的链、接口和 CVE 可触达性都没有人看"]
-    return ([f"agent 审计还有 {s['gaps']} 个单元没有完成"] if s["gaps"] else []) + load(path)["rule_gaps"]
+    open_ = s["gaps"] - s.get("untreated", 0)
+    return (([f"agent 审计还有 {open_} 个单元没有完成"] if open_ else [])
+            + ([f"红队模式下未处理 {s['untreated']} 个单元（硬编码、低分依赖及它们的缺口）"] if s.get("untreated") else [])
+            + load(path)["rule_gaps"])
 
 
 def progress(path: str, scope: list[str] | None = None) -> dict:
@@ -327,14 +364,17 @@ def progress(path: str, scope: list[str] | None = None) -> dict:
     by = {k: dict(v) for k, v in (saved.get("by") or _zero_by()).items()}
     for k in ORDER:
         by.setdefault(k, {"label": KINDS[k], "total": 0, "done": 0, "failed": 0})
+    untreated = dict(saved.get("untreated") or {})
     if scope:
         mine = {k for k in ORDER if k in scope or k == "brief"}
         for k in ORDER:
             if k not in mine:
                 by[k].update(total=0, done=0, failed=0)
         by["review"]["total"] = max(0, by["review"]["total"] - int(saved.get("due") or 0))
+        untreated = {k: v for k, v in untreated.items() if k in mine}
     total, done = sum(b["total"] for b in by.values()), sum(b["done"] for b in by.values())
     return {"by": by, "total": total, "done": done, "left": total - done, "usage": data["usage"], "brief": data["brief"],
+            "redteam": bool(data.get("redteam")), "untreated": untreated, "untreated_total": sum(untreated.values()),
             "areas": [{**a, **(data["coverage"].get(a["title"]) or {})} for a in data["areas"]], "excluded": data["excluded"], "engine_gaps": data["engine_gaps"],
             "rules": [{k: v for k, v in r.items() if k in ("id", "kind", "type", "title", "why", "severity", "hits", "wave", "cwe", "rule", "regex", "path", "product", "dependency")} for r in airules.load(path)],
             "updated": data.get("updated"), "planned_at": data.get("planned_ts") or 0,
@@ -716,11 +756,13 @@ def _check_chains(root: str, keys: list[str], data: dict) -> dict:
     return {"usage": spent, "verdict": "unavailable" if keys and all(k in load(root)["chains"] for k in keys) else "ok"}
 
 
-def _due(root: str, data: dict | None = None) -> list[dict]:
+def _due(root: str, data: dict | None = None, redteam: bool = False) -> list[dict]:
     """Claims nobody has tried to break yet: {title, keys | rec}."""
     data = data or load(root)
     open_: dict[tuple, list] = {}
     for r in findings(root):
+        if redteam and r.get("severity") not in ("critical", "high"):
+            continue
         if r["status"] == verdict.NEEDS_REVIEW and not r.get("review") and not r.get("decision"):
             open_.setdefault((r["file"].rsplit("/", 1)[0] if "/" in r["file"] else "", records.family(r)), []).append(r)
     # One kind of flaw in one layer is mostly the same code read again (a shared helper, the same
@@ -729,6 +771,8 @@ def _due(root: str, data: dict | None = None) -> list[dict]:
            for rs in open_.values() for part in _chunks(sorted(rs, key=lambda r: (r["file"], r["line"])), REVIEWS_PER_SESSION)]
     by: dict[str, list] = {}
     for key, c in data["chains"].items():
+        if redteam and c["rec"].get("severity") not in ("critical", "high"):
+            continue
         by.setdefault(c["rec"]["rule_id"] if c["rec"]["rule_id"].startswith("ai-") else key, []).append(key)
     for keys in by.values():
         out += [{"id": part[0], "title": data["chains"][part[0]]["rec"]["message"][:60], "keys": part} for part in _chunks(keys, 4)]
@@ -935,20 +979,22 @@ def _work(u: dict, root: str) -> None:
     save(state="done", note=got["note"], findings=got["findings"], detail=value.get("sinks"))
 
 
-def run(path: str, scope: list[str] | None = None, max_units: int = 50, concurrency: int = CONCURRENCY) -> dict:
+def run(path: str, scope: list[str] | None = None, max_units: int = 50, concurrency: int = CONCURRENCY,
+        redteam: bool = False) -> dict:
     """Work through the plan. Can be called again: finished units are not repeated."""
     ok, why = agents.ready()
     if not ok:
         return {"ok": False, "error": why}
     root = str(pathlib.Path(path).resolve())
+    _update(root, lambda d: d.update(redteam=bool(redteam)))
     data = load(root)
-    units = [u for u in plan(root, scope) if data["units"].get(u["id"], {}).get("state") != "done"]
-    if not units and not _due(root):
+    units = [u for u in plan(root, scope, redteam=redteam) if data["units"].get(u["id"], {}).get("state") != "done"]
+    if not units and not _due(root, data, redteam=redteam):
         return _result(root, scope, 0, "")
-    logging.info("audit", "start", path=root, units=len(units), planned=len(units))
+    logging.info("audit", "start", path=root, units=len(units), planned=len(units), redteam=redteam)
     refresh(root)
     try:
-        done, stopped = _Run(root, scope, max_units, concurrency).go()
+        done, stopped = _Run(root, scope, max_units, concurrency, redteam=redteam).go()
     finally:  # cancelled too
         refresh(root)
     return _result(root, scope, done, stopped)
@@ -958,8 +1004,9 @@ class _Run:
     """What can be worked on is worked on: a stage opens when those it builds on are over
     (`needs`), or have nothing left to hand out (`after`). Reviews run alongside."""
 
-    def __init__(self, root: str, scope, max_units: int, concurrency: int):
+    def __init__(self, root: str, scope, max_units: int, concurrency: int, redteam: bool = False):
         self.root, self.scope, self.room, self.slots = root, scope, max_units or 10 ** 9, max(1, concurrency)
+        self.redteam = redteam
         self.tried, self.queue, self.live, self.reviewing = set(), {}, {}, {}
         self.done = self.fails = 0
         self.error, self.stop = "", False
@@ -985,7 +1032,8 @@ class _Run:
 
     def _plan(self, scope=None):
         state = load(self.root)["units"]
-        return [u for u in plan(self.root, scope or self.scope) if state.get(u["id"], {}).get("state") != "done" and u["id"] not in self.tried]
+        return [u for u in plan(self.root, scope or self.scope, redteam=self.redteam)
+                if state.get(u["id"], {}).get("state") != "done" and u["id"] not in self.tried]
 
     def _hits(self):
         # Only what the rules brought in; the caller may have asked for nothing else.
@@ -1028,12 +1076,12 @@ class _Run:
 
     def _mapped(self) -> bool:
         state = load(self.root)["units"]
-        return any(u["kind"] == "map" and state.get(u["id"], {}).get("state") == "done" for u in plan(self.root, ["hunt"]))
+        return any(u["kind"] == "map" and state.get(u["id"], {}).get("state") == "done" for u in plan(self.root, ["hunt"], redteam=self.redteam))
 
     def _reviews(self) -> list[dict]:
         # Hits of one rule are reviewed together: wait for the rest of them.
         more = any(u["kind"] == "chain" and "findings" in u for u in [*(u for q in self.queue.values() for u in q), *(u for _, u in self.live.values())])
-        return [j for j in _due(self.root) if ("review", j["id"]) not in self.tried and not (more and len(j.get("keys") or "....") < 4)]
+        return [j for j in _due(self.root, redteam=self.redteam) if ("review", j["id"]) not in self.tried and not (more and len(j.get("keys") or "....") < 4)]
 
     def _next(self):
         """(stage, unit) to start, or None."""
@@ -1121,8 +1169,10 @@ def _result(root: str, scope, done: int, stopped: str) -> dict:
     gaps = [f"{b['label']}还有 {b['total'] - b['done']} 个单元没有完成" + (f"（{b['failed']} 个失败）" if b["failed"] else "")
             for b in p["by"].values() if b["total"] > b["done"]]
     gaps += load(root)["rule_gaps"]
-    if due := sum(len(j.get("keys") or j.get("recs") or [1]) for j in _due(root)):
+    if due := sum(len(j.get("keys") or j.get("recs") or [1]) for j in _due(root, redteam=bool(load(root).get("redteam")))):
         gaps.append(f"{due} 条发现还没有独立复核")
+    if p.get("untreated_total"):
+        gaps.append(f"红队模式下未处理 {p['untreated_total']} 个单元（硬编码、低分依赖及它们的缺口）")
     if stopped:
         gaps.insert(0, f"连续失败，已停止：{stopped[:160]}")
     return {"ok": True, "complete": not gaps, "incomplete_reasons": gaps, "worked": done, "progress": {k: p[k] for k in ("by", "total", "done", "left", "usage")},

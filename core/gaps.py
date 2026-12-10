@@ -89,10 +89,14 @@ def units(root: str) -> list[dict]:
     return out
 
 
-def states(root: str, plan: list[dict], done) -> list[dict]:
+def states(root: str, plan: list[dict], done, redteam: bool = False) -> list[dict]:
     """Each gap with who covers it and how far that is."""
     out = []
     for g in found(root):
+        if redteam and g["type"] == "deps":
+            out.append({"kind": g["engine"], "type": g["type"], "text": g["text"][:300], "more": len(g["texts"]) - 1, "run": g["run"],
+                        "how": "红队模式下未处理", "done": 0, "total": 0, "closed": False, "left": 0, "redteam": True})
+            continue
         if g["type"] == "depth":
             mine = [u for u in plan if u["kind"] in ("chain", "sink")]
             how = "从 sink 反向追、断链续追，不受层数限制"

@@ -88,12 +88,14 @@ const WHAT = {
 };
 export function runDialog(list, done, preset) {
   const kinds = new Set(preset || ["sast", "secrets", "triage", "graph", "audit"]);
-  const params = { lang: "", mode: "gadget", heap: "4g", max_units: 50 };
+  const params = { lang: "", mode: "gadget", heap: "4g", max_units: 50, redteam: false };
   const noJar = list.filter(p => !p.jar && !p.build).length, builds = list.filter(p => p.build).length;
+  const redNote = h("small", { class: "c-warn", hidden: true }, "只审接口、断链、sink 和自由审计；复核只做严重和高危；跳过硬编码判真伪、低分依赖和它们的缺口");
   const form = h("div", { class: "form" },
     h("p", { class: "muted" }, list.length === 1 ? list[0].name : `已选 ${list.length} 个项目：${list.slice(0, 4).map(p => p.name).join("、")}${list.length > 4 ? "…" : ""}`),
     field("agent", h("div", { class: "stack" }, h("div", {}, check("agent 审计", kinds.has("audit"), v => v ? kinds.add("audit") : kinds.delete("audit")), h("small", {}, "引擎跑完后，agent 在完整源码上审接口、追断链和 sink、验证 CVE 可触达性，再互相复核")),
       h("div", {}, select([["20", "本次 20 个单元"], ["50", "本次 50 个单元"], ["100", "本次 100 个单元"], ["0", "全部单元"]], "50", v => { params.max_units = +v; }, { "aria-label": "单元数" })))),
+    field("红队模式", h("div", { class: "stack" }, h("div", {}, check("红队模式", false, v => { params.redteam = v; redNote.hidden = !v; }), redNote)), "目标是尽快找到严重和高危漏洞"),
     field("引擎", h("div", { class: "stack" }, KINDS.map(k => h("div", {}, check(KIND[k], kinds.has(k), v => v ? kinds.add(k) : kinds.delete(k)),
       h("small", {}, WHAT[k], k === "tabby" && builds ? "，先自动编译" : "", k === "tabby" && noJar ? `（${noJar} 个项目没有 jar，会跳过）` : ""))))),
     field("语言", select([["", "按项目设置"], ...LANGS], "", v => { params.lang = v; }, { "aria-label": "语言" })),

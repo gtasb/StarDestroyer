@@ -334,6 +334,32 @@ def api(tmp) -> None:
         d = web.get(f"{base}/{c['id']}/events?since={seq}").json()
         seq, over, n = d["seq"], d["over"], n + 1
     check("followed to the end", over and web.get(f"{base}/{c['id']}").json()["chat"]["messages"][-1]["state"] == "done")
+    earlier = web.post(base).json()["chat"]
+    f = chat._file(w.pid, earlier["id"])
+    c = json.loads(f.read_text(encoding="utf-8"))
+    c["updated"] = "2020-01-01 00:00:00"
+    f.write_text(json.dumps(c), encoding="utf-8")
+    latest = web.post(base).json()["chat"]
+    f = chat._file(w.pid, latest["id"])
+    c = json.loads(f.read_text(encoding="utf-8"))
+    c["updated"] = "2030-01-01 00:00:00"
+    f.write_text(json.dumps(c), encoding="utf-8")
+    from core import config
+    real_conf, old = config.CONFIG_FILE, os.environ.pop("CHAT_REUSE", None)
+    config.CONFIG_FILE = tmp / "config.json"
+    try:
+        d = web.get(base).json()
+        check("by default the ask button continues the latest conversation, not the oldest",
+              d["reuse"] and d["chats"][0]["id"] == latest["id"], d["chats"])
+        os.environ["CHAT_REUSE"] = "0"
+        check("the setting can make every ask start a new conversation", not web.get(base).json()["reuse"])
+        os.environ["CHAT_REUSE"] = "1"
+        check("and it can be turned back on", web.get(base).json()["reuse"])
+    finally:
+        config.CONFIG_FILE = real_conf
+        os.environ.pop("CHAT_REUSE", None)
+        if old is not None:
+            os.environ["CHAT_REUSE"] = old
     check("unknown ones are refused, not guessed", not web.get(f"{base}/..%2f..%2fx").is_success or not web.get(f"{base}/..%2f..%2fx").json()["ok"])
     check("so are unknown projects", not web.post("/api/projects/nope/chats").json()["ok"] and not web.post(f"/api/projects/nope/chats/{c['id']}/send", json={"text": "x"}).json()["ok"])
     check("and a conversation is found only under its own project", not web.get(f"/api/projects/ffffffffffff/chats/{c['id']}").json()["ok"])

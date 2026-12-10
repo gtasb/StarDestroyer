@@ -61,7 +61,8 @@ def _audit(p: dict, opt: dict) -> dict:
     cap = opt.get("max_units")
     width = os.environ.get("AUDIT_CONCURRENCY", "")
     return audit.run(p["path"], scope or None, 50 if cap is None else int(cap),
-                     min(int(width), 12) if width.isdigit() and int(width) > 0 else audit.CONCURRENCY)
+                     min(int(width), 12) if width.isdigit() and int(width) > 0 else audit.CONCURRENCY,
+                     redteam=bool(opt.get("redteam")))
 
 
 def _triage(p: dict, opt: dict) -> dict:
@@ -162,7 +163,7 @@ class Manager:
         if kind not in KINDS:
             return {"ok": False, "error": f"未知任务: {kind}"}
         params = {k: v for k, v in (params or {}).items()
-                  if k in ("lang", "jar", "mode", "heap", "max_lookups", "keys", "scope", "max_units", "indirect", "fresh")}
+                  if k in ("lang", "jar", "mode", "heap", "max_lookups", "keys", "scope", "max_units", "indirect", "fresh", "redteam")}
         if kind == "tabby" and not (params.get("jar") or project.get("jar") or project.get("build")):
             return {"ok": False, "error": f"项目「{project['name']}」没有 jar：在编辑里填写，或打开自动编译"}
         with self._lock:
@@ -220,7 +221,7 @@ class Manager:
                        "summary": projects.summarize(kind, res)}
                 from . import audit
                 if audit.load(project["path"])["units"] or kind in ("sast", "triage", "secrets", "tabby") and not res.get("complete", True):
-                    audit.refresh(project["path"])  # new leads, new work
+                    audit.refresh(project["path"], redteam=bool(params.get("redteam")))  # new leads, new work
         except proc.Cancelled:
             end = {"state": "cancelled", "error": "已取消"}
         except Exception as exc:

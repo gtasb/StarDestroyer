@@ -110,7 +110,7 @@ export function gapNote(reasons, covered, pid) {
   if (!reasons || !reasons.length) return null;
   if (!covered || !covered.length) return h("div", { class: "gap" }, h("b", {}, icon("warn", 15), "结果不完整，未报出不代表没有"), h("ul", {}, reasons.map(r => h("li", {}, r))));
   const open = covered.filter(g => !g.closed);
-  const state = g => g.closed ? chip("agent 已补上", "good") : g.left && !(g.total > g.done) ? chip(`agent 也没查清 ${g.left} 个`, "warn") : g.done ? chip(`agent 补到 ${g.done} / ${g.total}`, "info") : chip(g.total ? `等 agent 补（${g.total} 个单元）` : "等 agent 补", "warn");
+  const state = g => g.redteam ? chip("红队模式下未处理", "mute") : g.closed ? chip("agent 已补上", "good") : g.left && !(g.total > g.done) ? chip(`agent 也没查清 ${g.left} 个`, "warn") : g.done ? chip(`agent 补到 ${g.done} / ${g.total}`, "info") : chip(g.total ? `等 agent 补（${g.total} 个单元）` : "等 agent 补", "warn");
   return h("div", { class: "gap" + (open.length ? "" : " info") }, h("b", {}, open.length > 0 && icon("warn", 15), open.length ? "引擎没做完的部分" : "引擎没做完的部分已由 agent 补上"),
     h("ul", {}, covered.map(g => h("li", {}, state(g), " ", g.text.replace(/^引擎告警：SemgrepWarning:\s*/, ""), g.more > 0 && ` （另有 ${g.more} 条规则同样的限制）`, h("small", { class: "muted" }, `　${g.how}`)))),
     open.length > 0 && pid && h("a", { href: `#/p/${pid}/agent` }, "去 agent 审计补上"));

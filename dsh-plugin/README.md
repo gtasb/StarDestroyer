@@ -48,6 +48,7 @@ dsh --profile <name>
 没装 ripgrep 时它明确报错，改用 grep。
 自由审计的会话另有 `sd_findings` `sd_opengrep` `sd_callgraph` `sd_deps`，可以派子 agent（`tool-subagent`，有上限）。
 `catalog.mjs` 从已安装的 dsh 读出服务商与模型目录。
+红队模式是控制台扫描对话框里的选项（只审接口、断链、sink 和自由审计，复核只做严重和高危），不改变上面这些工具的默认行为。
 
 ## 依赖
 

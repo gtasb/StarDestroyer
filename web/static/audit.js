@@ -60,16 +60,18 @@ export function auditView(project, reload) {
     const start = () => auditDialog(project, reload);
     if (!d.ready) return put(root, panel(null, null, empty("审计 agent 还不能用", d.why, btn("去设置", () => { location.hash = "#/settings"; }, { kind: "primary" }))));
     const parts = Object.entries(d.by).filter(([, b]) => b.total);
+    const skipped = Object.entries(d.untreated || {}).filter(([, n]) => n > 0);
     const bar = ([id, b]) => h("div", { class: "bar wide" }, h("span", {}, b.label), h("i", {}, h("b", { style: { width: `${b.done / b.total * 100}%` } })), h("span", { class: "num nw" }, `${b.done} / ${b.total}`, b.failed > 0 && h("small", { class: "c-bad" }, ` ${b.failed} 失败`)));
     const brief = d.brief;
     put(root,
       h("div", { class: "stats" }, stat("layers", `${d.done}/${d.total}`, "工作单元", d.left ? "warn" : "good"), stat("bug", project.audit.confirmed ?? 0, "agent 确认", "bad"), stat("eye", project.audit.needs_review ?? 0, "待复核", "warn"),
         stat("plug", Object.values(d.endpoints).filter(e => e.auth === "anonymous").length, "免登录接口（生产）", "info"), stat("globe", k(d.usage.in + d.usage.out), d.usage.cached ? `token · ${Math.round(d.usage.cached / Math.max(1, d.usage.in) * 100)}% 输入命中缓存` : "token")),
       h("div", { class: "cols" },
-        panel("进度", h("div", { class: "row wrap" }, h("span", { class: "muted" }, `上次更新：${ago(d.planned_at)}`),
+        panel("进度", h("div", { class: "row wrap" }, h("span", { class: "muted" }, `上次更新：${ago(d.planned_at)}`), d.redteam && chip("红队模式", "warn"),
           btn("刷新", async () => { if (await attempt(post(`/api/projects/${project.id}/audit/refresh`), "已重新规划")) load(); }, { ico: "refresh", disabled: !!live }),
           live ? h("span", { class: "chip info live" }, live.stage || "排队") : btn(d.done ? (d.left ? "继续" : "重新检查") : "开始审计", start, { kind: "primary", ico: "play" })),
-          h("div", { class: "pad" }, parts.length ? parts.map(bar) : h("p", { class: "muted" }, "没有可审计的内容"), d.left > 0 && h("p", { class: "c-warn" }, `还有 ${d.left} 个单元没有审，未报出不代表没有`))),
+          h("div", { class: "pad" }, parts.length ? parts.map(bar) : h("p", { class: "muted" }, "没有可审计的内容"), d.left > 0 && h("p", { class: "c-warn" }, `还有 ${d.left} 个单元没有审，未报出不代表没有`),
+            skipped.length > 0 && h("p", { class: "c-warn" }, `红队模式下未处理 ${d.untreated_total} 个单元：` + skipped.map(([k, n]) => `${(d.by[k] || {}).label || k} ${n}`).join("、")))),
         panel("侦察结论", h("span", { class: "muted" }, d.label), brief ? h("div", { class: "pad brief" }, h("p", {}, brief.summary), h("h4", {}, "鉴权"), h("p", {}, brief.auth), brief.environments && [h("h4", {}, "各环境"), h("p", {}, brief.environments)],
           brief.anonymous.length > 0 && [h("h4", {}, `免登录路径 ${brief.anonymous.length}`), h("ul", { class: "mono" }, brief.anonymous.map(x => h("li", {}, x)))], brief.defenses && [h("h4", {}, "全局防护"), h("p", {}, brief.defenses)], brief.hotspots && [h("h4", {}, "值得深挖"), h("p", {}, brief.hotspots)],
           h("h4", {}, "依据"), brief.evidence.map(e => h("button", { class: "quote", type: "button", onclick: () => showFile(project.id, e.file, e.line) }, h("code", {}, e.quote), h("small", { class: "mono" }, `${e.file}:${e.line}`)))) : empty("还没有侦察", "审计会先读懂架构、鉴权和免登录路径，再据此展开"))),

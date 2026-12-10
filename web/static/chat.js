@@ -97,10 +97,13 @@ function part(p, open) {
 
 const IDEAS = ["这个项目的鉴权是怎么做的？哪些接口免登录？", "画出一次典型请求从入口到数据库的路径", "已有发现里最值得先修的是哪几条？为什么？", "有没有越权风险：只靠前端传来的 id 取数据的接口？", "哪些地方拼接了 SQL 或用了 ${}？逐个判断能不能利用"];
 let carried = [];
-// From a finding: open the conversation with it attached.
-export function askAbout(pid, finding) {
+// From a finding: attach it to the conversation the project used last, unless the
+// setting says every click should start a new one. Never sends it by itself.
+export async function askAbout(pid, finding) {
   carried = [finding];
-  location.hash = `#/p/${pid}/chat/new`;
+  const d = await attempt(api(`/api/projects/${pid}/chats`));
+  const id = d && d.reuse && (d.chats || []).length ? d.chats[0].id : "new";
+  location.hash = `#/p/${pid}/chat/${id}`;
 }
 
 export function chatView(project, cid) {
@@ -156,7 +159,8 @@ export function chatView(project, cid) {
       busy ? btn("停止", () => attempt(post(`${base}/${chat.id}/stop`)), { kind: "danger", ico: "stop" }) : btn("发送", () => ask(), { kind: "primary", ico: "play" }));
   }
   function drawRefs() {
-    put(tray, refs.map(r => h("span", { class: "c-ref" }, icon("bug", 13), r.message, iconBtn("x", "移除", () => { refs = refs.filter(x => x !== r); drawRefs(); }))));
+    put(tray, refs.length > 0 && h("small", { class: "muted" }, "已附加发现："),
+      refs.map(r => h("span", { class: "c-ref" }, icon("bug", 13), r.message, iconBtn("x", "移除", () => { refs = refs.filter(x => x !== r); drawRefs(); }))));
   }
   function draw() {
     const all = chat ? chat.messages : [];
@@ -231,6 +235,7 @@ export function chatView(project, cid) {
     draw();
     if (!stick) feed.scrollTop = top;
     status.textContent = live ? live.status : "";
+    box.focus({ preventScroll: true });
     if (live) { paint(); follow(live.seq); }
   }
   async function start(id) {
