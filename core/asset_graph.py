@@ -75,6 +75,12 @@ def _h(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
 
+def db_for(project_root: str) -> pathlib.Path:
+    """Where build() puts this project's graph. The only path agents may read."""
+    root = pathlib.Path(project_root)
+    return DB_DIR / f"{root.name}-{_h(str(root.resolve()))[:8]}.db"
+
+
 def _node(table: dict, status: str, **props) -> dict:
     return {**props, "status": status, "confidence": props.pop("confidence", DEFAULT_CONFIDENCE[status])}
 
@@ -121,8 +127,7 @@ def build(project_root: str, findings: list[dict] | None = None,
     if not root.exists():
         return {"ok": False, "error": f"路径不存在: {project_root}"}
 
-    slug = _h(str(root.resolve()))[:8]
-    db = pathlib.Path(db_path) if db_path else DB_DIR / f"{root.name}-{slug}.db"
+    db = pathlib.Path(db_path) if db_path else db_for(project_root)
     if db.exists():
         try:
             for suffix in ("", ".wal", ".lock"):
@@ -305,6 +310,99 @@ def build(project_root: str, findings: list[dict] | None = None,
                          for c in comps.get("components", []) if c.get("name") and not c.get("root")],
         "technologies": prof.get("frameworks", []),
     }
+
+
+REPORT_WHAT = ("summary", "technologies", "endpoints", "dependencies", "findings", "classes")
+
+
+def _q(conn, cypher: str) -> list[dict]:
+    try:
+        return graph.query(conn, cypher)
+    except Exception:
+        return []
+
+
+def report(project_root: str, what: str = "summary", filter: str = "", limit: int = 40) -> dict:
+    """Read one project's graph, never build or modify it. `status` is the fact level."""
+    what = str(what or "summary").strip().lower()
+    if what not in REPORT_WHAT:
+        return {"ok": False, "error": f"what 应为 {' / '.join(REPORT_WHAT)}"}
+    db = db_for(project_root)
+    if not db.is_file():
+        return {"ok": False, "error": "还没有资产图；先运行「攻击面」任务"}
+    try:
+        want = max(1, min(int(limit or 40), 200))
+    except (TypeError, ValueError):
+        want = 40
+    needle = str(filter or "").strip().lower()
+    try:
+        conn = graph.open_db(str(db))
+    except Exception as exc:
+        return {"ok": False, "error": f"资产图打不开（可能正在写入）：{exc}"}
+    try:
+        counts = {}
+        for label in NODES:
+            rows = _q(conn, f"MATCH (n:{label}) RETURN count(n) AS n")
+            counts[label] = rows[0]["n"] if rows else 0
+        tech = _q(conn, "MATCH (t:Technology) RETURN t.name AS name, t.category AS category, t.status AS status")
+        versions = _q(conn, "MATCH (t:Technology)-[:HAS_VERSION]->(v:Version) "
+                            "RETURN t.name AS technology, v.name AS version")
+        eps = _q(conn, "MATCH (e:Endpoint) RETURN e.name AS name, e.method AS method, e.path AS path, "
+                       "e.file AS file, e.line AS line, e.status AS status")
+        features = _q(conn, "MATCH (e:Endpoint)-[:EXPOSES]->(f:Feature) "
+                            "RETURN e.name AS endpoint, f.name AS feature")
+        deps = _q(conn, "MATCH (d:Dependency) RETURN d.name AS name, d.version AS version, "
+                        "d.direct AS direct, d.ecosystem AS ecosystem, d.status AS status")
+        affected = _q(conn, "MATCH (d:Dependency)-[:AFFECTED_BY]->(n:NDay) "
+                            "RETURN d.name AS dependency, d.version AS version, n.name AS cve, "
+                            "n.score AS score, n.summary AS summary")
+        finds = _q(conn, "MATCH (f:Finding) RETURN f.name AS name, f.status_finding AS status, "
+                         "f.file AS file, f.line AS line")
+        covers = _q(conn, "MATCH (f:Finding)-[:COVERS]->(e:Endpoint) "
+                          "RETURN f.name AS finding, f.file AS file, f.line AS line, e.name AS endpoint")
+        classes = _q(conn, "MATCH (v:VulnClass) RETURN v.name AS name, v.status AS status, "
+                           "v.confidence AS confidence")
+    except Exception as exc:
+        return {"ok": False, "error": f"读取资产图失败：{exc}"}
+    finally:
+        graph.close(conn)
+
+    by_tech: dict[str, set] = {}
+    for v in versions:
+        by_tech.setdefault(v["technology"], set()).add(v["version"])
+    by_ep: dict[str, set] = {}
+    for f in features:
+        by_ep.setdefault(f["endpoint"], set()).add(f["feature"])
+    ep_findings: dict[str, set] = {}
+    find_eps: dict[tuple, set] = {}
+    for c in covers:
+        ep_findings.setdefault(c["endpoint"], set()).add(f"{c['finding']} {c['file']}:{c['line']}")
+        find_eps.setdefault((c["finding"], c["file"], c["line"]), set()).add(c["endpoint"])
+    by_dep: dict[tuple, list] = {}
+    for a in affected:
+        by_dep.setdefault((a["dependency"], a["version"]), []).append(
+            {k: a[k] for k in ("cve", "score", "summary") if a.get(k) is not None})
+
+    tech_out = [{**t, "versions": sorted(by_tech.get(t["name"], ()))} for t in tech]
+    ep_out = [{**e, "features": sorted(by_ep.get(e["name"], ())),
+               "findings": sorted(ep_findings.get(e["name"], ()))} for e in eps]
+    dep_out = [{**d, "cves": by_dep.get((d["name"], d["version"]), [])} for d in deps]
+    find_out = [{**f, "endpoints": sorted(find_eps.get((f["name"], f["file"], f["line"]), ()))} for f in finds]
+
+    def take(rows: list[dict]) -> tuple[list[dict], int]:
+        hit = [r for r in rows if not needle or needle in str(r).lower()]
+        return hit[:want], max(0, len(hit) - want)
+
+    sections = {"technologies": tech_out, "endpoints": ep_out, "dependencies": dep_out,
+                "findings": find_out, "classes": classes}
+    out = {"ok": True, "db": str(db), "what": what, "counts": counts,
+           "built_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(db.stat().st_mtime)),
+           "truncated": {}}
+    for key in (sections if what == "summary" else [what]):
+        out[key], more = take(sections[key])
+        if more:
+            out["truncated"][key] = more
+    return out
 
 
 def summary(db_path: str, limit: int = 40) -> dict:

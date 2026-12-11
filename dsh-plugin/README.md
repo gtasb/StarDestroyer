@@ -43,7 +43,7 @@ dsh --profile <name>
 
 控制台和 `audit_run` 起的是另一种会话，不需要安装本 bundle：`core/agents.py` 用 `--patch` 把 `audit.js` 插进
 `headless` profile。它提供代码导航（`sd_symbol` `sd_callers` `sd_implementations` `sd_method` `sd_endpoints`
-`sd_sinks` `sd_grep` `sd_advisory`）和 `sd_submit`，并用 `ctx.tools.guard` 只放行被审项目内的 read / grep / glob / sd_grep；
+`sd_sinks` `sd_grep` `sd_advisory` `sd_asset_graph`）和 `sd_submit`，并用 `ctx.tools.guard` 只放行被审项目内的 read / grep / glob / sd_grep；
 `AUDIT_ACCESS` 决定是否加上 shell（默认加）。`sd_grep` 走 ripgrep：被审项目的忽略文件不能让它漏文件，密钥文件不会被搜到；
 没装 ripgrep 时它明确报错，改用 grep。
 自由审计的会话另有 `sd_findings` `sd_opengrep` `sd_callgraph` `sd_deps`，可以派子 agent（`tool-subagent`，有上限）。

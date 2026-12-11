@@ -247,7 +247,7 @@ def guard(tmp) -> None:
     check("unguarded: all but answering for the audit", under("open", rows) == [True] * 7 + [False, False], under("open", rows))
     check("anything else is read-only", not any(under("", rows)))
     check("a submission before reading is refused", "have not read" in out["early"], out["early"])
-    check("the plugin registers its tools", {"sd_symbol", "sd_callers", "sd_implementations", "sd_method", "sd_sinks", "sd_submit"} <= set(out["names"]))
+    check("the plugin registers its tools", {"sd_symbol", "sd_callers", "sd_implementations", "sd_method", "sd_sinks", "sd_asset_graph", "sd_submit"} <= set(out["names"]))
 
 
 def citations(tmp) -> None:

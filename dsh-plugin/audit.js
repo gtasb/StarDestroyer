@@ -108,6 +108,7 @@ const TOOLS = [
   ['sd_sinks', 'Dangerous API call sites and MyBatis ${} in the project, optionally for one class: sqli, cmd, deserialization, expression, ssrf, path_traversal, xxe, code_injection, ssti, nosqli, dom_xss, prototype_pollution, postmessage.', schema([], { class: S })],
   ['sd_grep', 'Text search with ripgrep over the project (or one path in it). The project\'s .gitignore / .rgignore do not hide files; secret files are never searched. path must be absolute and inside the project. include is a glob such as *.java. If ripgrep is not installed this returns an error; use grep instead.', schema(['pattern', 'path'], { pattern: S, path: S, include: S, case_sensitive: { type: 'boolean' }, max_results: { type: 'integer' } })],
   ['sd_advisory', 'What is known about a CVE.', schema(['cve'], { cve: S })],
+  ['sd_asset_graph', 'Read the project\'s asset graph (read-only): technologies, endpoints, dependencies, N-days, findings and vulnerability classes. status is a fact level (OBSERVED / CONFIRMED / DERIVED / INFERRED / REJECTED), not a review verdict. what: summary | technologies | endpoints | dependencies | findings | classes; filter narrows by text. If it says the graph is missing, the 攻击面 scan has not run.', schema([], { what: S, filter: S, limit: { type: 'integer' } })],
 ]
 
 const ENGINES = [

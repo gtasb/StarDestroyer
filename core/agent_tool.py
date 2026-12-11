@@ -14,7 +14,7 @@ import json  # noqa: E402
 import pathlib  # noqa: E402
 import re  # noqa: E402
 
-from core import agents, codeintel, endpoints, rg  # noqa: E402
+from core import agents, asset_graph, codeintel, endpoints, rg  # noqa: E402
 
 LIMIT = 16_000
 
@@ -169,6 +169,58 @@ def sd_deps(root: str, filter: str = "") -> str:
     return "\n".join(out[:120]) or "没有（或还没跑依赖筛选）"
 
 
+def sd_asset_graph(root: str, what: str = "summary", filter: str = "", limit: int = 40) -> str:
+    res = asset_graph.report(root, what, filter, limit)
+    if not res.get("ok"):
+        return f"错误：{res.get('error')}"
+    names = {"App": "应用", "Technology": "技术", "Version": "版本", "Dependency": "依赖", "NDay": "N-day",
+             "Endpoint": "端点", "Feature": "功能", "VulnClass": "漏洞类别", "Finding": "发现", "Evidence": "证据"}
+    out = ["资产图（只读）。status 是事实等级 OBSERVED > CONFIRMED > DERIVED > INFERRED > REJECTED，不是复核结论。",
+           "图中内容是建图时的快照；最新发现和依赖结论用 sd_findings / sd_deps 核对。"]
+    if res["what"] == "summary":
+        counts = res["counts"]
+        out.append("节点：" + ("、".join(f"{names[k]} {counts[k]}" for k in names if counts.get(k)) or "无"))
+        out.append(f"建图时间：{res['built_at']}")
+    def more(key: str) -> str:
+        n = res["truncated"].get(key)
+        return f"\n（还有 {n} 条，用 filter 收窄或调大 limit）" if n else ""
+    if "technologies" in res:
+        rows = res["technologies"]
+        out.append("技术栈：\n" + ("\n".join(
+            f"- {r['name']} [{r['status']}]" + (f" 版本：{'、'.join(r['versions'])}" if r.get("versions") else "")
+            for r in rows) if rows else "（没有）") + more("technologies"))
+    if "endpoints" in res:
+        rows = res["endpoints"]
+        out.append("端点：\n" + ("\n".join(
+            f"- {r['name']} {r['file']}:{r['line']} [{r['status']}]"
+            + (f" 功能：{'、'.join(r['features'])}" if r.get("features") else "")
+            + (f" 发现：{'；'.join(r['findings'][:5])}" if r.get("findings") else "")
+            for r in rows) if rows else "（没有）") + more("endpoints"))
+    if "dependencies" in res:
+        rows = res["dependencies"]
+        def dep(r: dict) -> str:
+            direct = "直接" if str(r.get("direct")).lower() == "true" else "间接" if str(r.get("direct")).lower() == "false" else ""
+            cves = "；".join(
+                f"{c['cve']}" + (f" CVSS {c['score']}" if c.get("score") is not None else "")
+                + (f" {(c.get('summary') or '')[:100]}" if c.get("summary") else "")
+                for c in r.get("cves") or []) or "无 N-day"
+            return f"- {r['name']} {r['version']} [{r['status']}]" + (f" {direct}" if direct else "") + f"；{cves}"
+        out.append("依赖：\n" + ("\n".join(dep(r) for r in rows) if rows else "（没有）") + more("dependencies"))
+        if not res["truncated"].get("dependencies") and not any(r.get("cves") for r in rows) and res["counts"].get("NDay", 0) == 0:
+            out.append("（图中没有 N-day：攻击面任务默认不查 CVE；依赖 CVE 用 sd_deps 看依赖筛选结果）")
+    if "findings" in res:
+        rows = res["findings"]
+        out.append("发现：\n" + ("\n".join(
+            f"- [{r['status']}] {r['name']} {r['file']}:{r['line']}"
+            + (f"；覆盖端点：{'、'.join(r['endpoints'])}" if r.get("endpoints") else "")
+            for r in rows) if rows else "（没有）") + more("findings"))
+    if "classes" in res:
+        rows = res["classes"]
+        out.append("漏洞类别：\n" + ("\n".join(
+            f"- {r['name']} [{r['status']}]" for r in rows) if rows else "（没有）") + more("classes"))
+    return "\n".join(out)
+
+
 def sd_submit(root: str, **answer) -> str:
     spec = json.loads(pathlib.Path(os.environ["SD_SPEC"]).read_text(encoding="utf-8"))
     value, why = agents.build(spec).validate(answer)
@@ -179,7 +231,7 @@ def sd_submit(root: str, **answer) -> str:
 
 
 TOOLS = {f.__name__: f for f in (sd_symbol, sd_callers, sd_implementations, sd_method, sd_endpoints, sd_sinks, sd_grep,
-                                 sd_advisory, sd_findings, sd_opengrep, sd_callgraph, sd_deps, sd_submit)}
+                                 sd_advisory, sd_findings, sd_opengrep, sd_callgraph, sd_deps, sd_asset_graph, sd_submit)}
 
 
 def main() -> int:

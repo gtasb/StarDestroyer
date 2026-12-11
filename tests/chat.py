@@ -307,7 +307,7 @@ console.log(JSON.stringify(r));
         out = json.loads(r.stdout)
     except ValueError:
         return check("the plugin loads for a conversation", False, r.stderr)
-    check("a conversation has nothing to submit, and the engines", "sd_submit" not in out["names"] and {"sd_findings", "sd_opengrep", "sd_symbol"} <= set(out["names"]), out["names"])
+    check("a conversation has nothing to submit, and the engines", "sd_submit" not in out["names"] and {"sd_findings", "sd_opengrep", "sd_symbol", "sd_asset_graph"} <= set(out["names"]), out["names"])
     check("helpers are counted per conversation and question", out["sub"] == [True, True, False, True] and out["again"], out)
     check("helpers have none of their own", not out["kid"])
     check("it reads the project, runs commands in the sandbox, and nothing else", out["read"] == [True, False, False, False, False, True, True, False], out["read"])

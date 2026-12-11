@@ -100,6 +100,9 @@ OBSERVED(5) > CONFIRMED(4) > DERIVED(3) > INFERRED(2) > REJECTED(1)
 依赖筛选和现有发现即时拼成节点与边，不写 Kùzu；前端用 Canvas + 仓库自带的
 d3-force 画图，端点路径等被审字符串只作为文字绘制。
 
+审计、自由审计和项目对话会话都能用 `sd_asset_graph` 读 Kùzu 图（技术栈、端点、
+依赖、N-day、发现、漏洞类别，按 `what` 取一段）；它只读，不建图，也不改图。
+
 - Maven 依赖按父 POM / BOM 还原版本，其余来自 OpenSCA（含间接依赖），没有 OpenSCA 时退化为构建文件解析。
 - N-day 走 NVD：CPE 字典解析 vendor → `virtualMatchString` 查 → CPE 版本区间判断。
 - 端点从源码提取（Spring / Flask / Go），按路径词推断功能。

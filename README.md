@@ -16,7 +16,7 @@ Java / Kotlin / Python / Go / PHP / JavaScript / TypeScript / Vue / Svelte 源�
 | 硬编码 | gitleaks（云密钥、令牌、私钥）+ 自建规则（配置口令、写死的加密密钥）→ agent 判真假和用途；值一律打码 |
 | SCA 筛选 | CVSS/EPSS 确定性闸 → 剩下的由 agent 追链，给出可触达 / 不可触达 |
 | 知识库 | 文档按需检索，带出处返回，**不注入提示词** |
-| 资产图谱 | 控制台的「资产图」：应用 / 模块 / 技术栈 / 端点 / 依赖；端点按审计结论着色（红 / 黄 / 绿 / 灰），依赖标出保留的 CVE，点节点看关联发现和源码 |
+| 资产图谱 | 审计 / 自由审计 / 项目对话会话可用 `sd_asset_graph` 只读查询技术栈、端点、依赖、N-day、发现和漏洞类别；控制台「资产图」用 Canvas 展示同一批数据，端点按审计结论着色 |
 | 复核 | 每条发现由另一个独立 agent 会话读源码尝试推翻，引用逐条核对；引擎追出的完整链在复核通过前也只是待复核，推翻只降为待复核，排除由人决定 |
 | 项目对话 | 随时就当前项目向 agent 提问：读源码、查发现、调引擎，流式回答，引用的文件位置可点开 |
 | 红队模式 | 扫描时勾选：只审接口、断链、sink 和自由审计，复核只做严重和高危，跳过硬编码判真伪、低分依赖及其缺口；进度和导出都写明哪些没做 |
@@ -308,6 +308,7 @@ python tests/setup.py             # 安装脚本：清单、镜像、校验值�
 python tests/scanlog.py           # 扫描日志：阶段、引擎分段、agent 单元、清理，离线
 python tests/assets.py            # 资产图：节点/边、端点结论、依赖 CVE、XSS 安全，离线
 python tests/redteam.py           # 红队模式：保留与跳过、未处理单元、导出过滤，离线
+python tests/graph_agent.py       # 资产图：内部 agent 的只读查询、过滤与缺图提示，离线
 python tests/engine_gaps.py       # 引擎缺口由谁补、补完才关，OSV / NVD 回退，离线
 python tests/languages.py         # JS / TS / Vue 全链路，Java 自动编译
 python tests/nvd_ranges.py     # NVD 版本区间判定，离线

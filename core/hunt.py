@@ -47,7 +47,7 @@ METHOD = """方法（只读源码，不运行目标代码，不联网）：
 - 缺一条最佳实践、没有受影响对象的，不是漏洞；部署层才能知道的事实写进 note，不要猜。"""
 
 ENGINE_NOTE = """你可以自己动用引擎：sd_findings 看引擎和其他 agent 已经报了什么（不要重复报），sd_opengrep 现写一条规则在全项目跑（适合搜变体、验证一个模式有多少处），
-sd_callgraph 查字节码调用图（有编译产物时），sd_deps 查依赖与 CVE，sd_sinks / sd_endpoints 看线索。引擎的结果只是线索。"""
+sd_callgraph 查字节码调用图（有编译产物时），sd_deps 查依赖与 CVE，sd_asset_graph 读资产图（技术栈、端点、依赖、N-day、发现、漏洞类别），sd_sinks / sd_endpoints 看线索。引擎的结果只是线索。"""
 
 DELEGATE = f"""可以用 subagent 把独立的子问题分出去（最多 {SUBAGENTS} 个，互不重叠；子 agent 看不到你的对话，要在 prompt 里写清项目根、路径、要验证的不变量和要回报的 file:line:原文）。
 用 wait_agent 等它们回报。子 agent 的结论要你自己读代码核实，最后由你一个人 sd_submit。"""
