@@ -35,26 +35,43 @@ def _prepare_rules(src: str) -> dict:
             "dir": written["dir"], "files": written["files"], "failed": written["failed"]}
 
 
+def _merged(res: dict, prep: dict) -> dict:
+    if not res.get("ok"):
+        return res
+    gaps = list(prep.get("gaps") or [])
+    if gaps:
+        res["incomplete_reasons"] = gaps + list(res.get("incomplete_reasons") or [])
+        res["complete"] = False
+    if prep.get("decompiled"):
+        res["decompile"] = {k: prep.get(k) for k in ("jar", "root", "classes", "recovered", "reused") if prep.get(k) is not None}
+    return res
+
+
 def auto_scan(path: str, lang: str = "auto", verify: bool = False) -> dict:
     """Profile -> generate -> validate -> scan, one call."""
-    prep = _prepare_rules(path)
+    from . import jadx
+    prep = jadx.prepare_project({"path": path})
     if not prep.get("ok"):
-        return {"ok": False, "error": prep.get("error"), "detail": prep}
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
+    path = prep["root"]
+    prep_res = _prepare_rules(path)
+    if not prep_res.get("ok"):
+        return {"ok": False, "error": prep_res.get("error"), "detail": prep_res}
     from . import airules
-    res = pipeline.scan(path, lang, verify, extra_rules=prep["files"] + airules.files(path))
+    res = pipeline.scan(path, lang, verify, extra_rules=prep_res["files"] + airules.files(path))
     if res.get("ok"):
         # A generated rule that fails its proof is dropped, never the whole scan.
-        res["rules_failed"] = prep["failed"]
-        for f in prep["failed"]:
+        res["rules_failed"] = prep_res["failed"]
+        for f in prep_res["failed"]:
             res["incomplete_reasons"].append(f"生成的规则 {f['id']} 未通过验证，未启用：{f['error']}")
         res["complete"] = not res["incomplete_reasons"]
         res["generated_rules"] = [{"id": p["id"], "reason": p["reason"]}
-                                  for p in prep["rules"]]
-        res["rules_applied"] = bool(prep["files"])
-        res["profile"] = {"language": prep["profile"].get("language"),
-                          "frameworks": prep["profile"].get("frameworks", []),
-                          "dependencies": prep["profile"].get("dependencies", [])[:8]}
-    return res
+                                  for p in prep_res["rules"]]
+        res["rules_applied"] = bool(prep_res["files"])
+        res["profile"] = {"language": prep_res["profile"].get("language"),
+                          "frameworks": prep_res["profile"].get("frameworks", []),
+                          "dependencies": prep_res["profile"].get("dependencies", [])[:8]}
+    return _merged(res, prep)
 
 
 async def audit_scan(path: str, lang: str = "auto", verify: bool = False, auto: bool = True) -> dict:
@@ -66,13 +83,20 @@ async def audit_scan(path: str, lang: str = "auto", verify: bool = False, auto: 
     async with pools.acquire("opengrep"):
         if auto:
             return await asyncio.to_thread(auto_scan, path, lang, verify)
-        return await asyncio.to_thread(pipeline.scan, path, lang, verify)
+        from . import jadx
+        prep = await asyncio.to_thread(jadx.prepare_project, {"path": path})
+        if not prep.get("ok"):
+            return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
+        return _merged(await asyncio.to_thread(pipeline.scan, prep["root"], lang, verify), prep)
 
 
 def secrets_scan(path: str) -> dict:
     """Hardcoded credentials (gitleaks + built-in rules). Values are masked everywhere."""
-    from . import hardcoded
-    return hardcoded.scan(path)
+    from . import hardcoded, jadx
+    prep = jadx.prepare_project({"path": path})
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
+    return _merged(hardcoded.scan(prep["root"]), prep)
 
 
 def java_build(path: str) -> dict:
@@ -159,6 +183,11 @@ def sca_triage_scan(path: str, cvss_min: float = 7.0, epss_pct_min: float = 0.95
     left is handed over as `candidates` with explicit read/grep steps: deciding
     reachability needs a reader with tools, not a blind model call.
     """
+    from . import jadx
+    prep = jadx.prepare_project({"path": path})
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
+    path = prep["root"]
     comps = sca.enrich(path, max_lookups=max_lookups, indirect=indirect)
     t = sca_triage.triage(comps, app_root=path, cvss_min=cvss_min,
                           epss_pct_min=epss_pct_min)
@@ -170,7 +199,7 @@ def sca_triage_scan(path: str, cvss_min: float = 7.0, epss_pct_min: float = 0.95
     t["sca"] = {"source": comps.get("source"), "lookups": comps.get("lookups"),
                 "skipped": comps.get("skipped"), "osv": comps.get("osv"), "explained": comps.get("explained") or [],
                 "maven": {k: (comps.get("maven") or {}).get(k) for k in ("missing", "modules", "complete")} if comps.get("maven") else None}
-    return t
+    return _merged(t, prep)
 
 
 def sca_record_verdicts(path: str, verdicts: list[dict]) -> dict:
@@ -231,10 +260,15 @@ def code_navigate(path: str, what: str, name: str, owner: str = "") -> dict:
 def asset_graph_build(path: str, lookup_cves: bool = True, with_scan: bool = True,
                       findings: list[dict] | None = None) -> dict:
     """Build the asset graph. with_scan folds the audit findings into it."""
-    gaps = []
+    from . import jadx
+    prep = jadx.prepare_project({"path": path})
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
+    path = prep["root"]
+    gaps = list(prep.get("gaps") or [])
     if with_scan:
         res = auto_scan(path)
-        gaps = list(res.get("incomplete_reasons") or [])
+        gaps += list(res.get("incomplete_reasons") or [])
         if res.get("ok") and res.get("artifacts", {}).get("findings_json"):
             try:
                 findings = json.loads(pathlib.Path(res["artifacts"]["findings_json"])
@@ -247,6 +281,8 @@ def asset_graph_build(path: str, lookup_cves: bool = True, with_scan: bool = Tru
     if out.get("ok"):
         out["incomplete_reasons"] = gaps + out.get("incomplete_reasons", [])
         out["complete"] = not out["incomplete_reasons"]
+        if prep.get("decompiled"):
+            out["decompile"] = {k: prep.get(k) for k in ("jar", "root", "classes", "recovered", "reused") if prep.get(k) is not None}
     return out
 
 

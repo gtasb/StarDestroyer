@@ -67,7 +67,8 @@ def _shell_note() -> str:
     """The command-line tools that are there, so the agent need not look for them."""
     from . import hardcoded, sca
     from .engines import opengrep
-    found = {"opengrep": opengrep.binary(), "gitleaks": hardcoded.binary(), "opensca": sca.opensca_bin(), "git": shutil.which("git")}
+    found = {"opengrep": opengrep.binary(), "gitleaks": hardcoded.binary(), "opensca": sca.opensca_bin(), "git": shutil.which("git"),
+             "javap": shutil.which("javap"), "jar": shutil.which("jar")}
     rows = [f"  {k}: {v}" for k, v in found.items() if v and (os.path.isabs(v) and os.path.exists(v))]
     return ("\n- 你有 shell。当前目录是空的临时工作区，只能写这里（规则文件、扫描结果放这里）；被审项目不可写。可以主动调用命令行工具，例如：\n" + "\n".join(rows)
             + "\n  opengrep 用法：opengrep scan -c rule.yaml --json --taint-intrafile --enable-interfile <绝对路径>"
@@ -131,7 +132,9 @@ class Task:
 
 def build(spec: dict) -> Task:
     """A task from its serialised form; the submit tool runs in another process."""
-    from . import audit, review
+    from . import audit, jadx, review
+    if spec["type"] == "jadx":
+        return jadx.task(spec)
     return (audit.task if spec["type"] == "audit" else review.task)(spec)
 
 

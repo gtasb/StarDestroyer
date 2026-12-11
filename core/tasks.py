@@ -25,18 +25,45 @@ LIVE = ("queued", "running")
 STOPPED = ("interrupted", "cancelled", "failed")
 
 
+def _prep(p: dict, opt: dict) -> dict:
+    from . import jadx
+    return jadx.prepare_project(p)
+
+
+def _merged(res: dict, prep: dict) -> dict:
+    """Carry decompile gaps into the task's own completeness report."""
+    if not res.get("ok"):
+        return res
+    gaps = list(prep.get("gaps") or [])
+    if gaps:
+        res["incomplete_reasons"] = gaps + list(res.get("incomplete_reasons") or [])
+        res["complete"] = False
+    if prep.get("decompiled"):
+        res["decompile"] = {k: prep.get(k) for k in ("jar", "root", "classes", "recovered", "reused") if prep.get(k) is not None}
+    return res
+
+
 def _sast(p: dict, opt: dict) -> dict:
     from . import toolset
-    return toolset.auto_scan(p["path"], opt.get("lang") or p.get("lang") or "auto")
+    prep = _prep(p, opt)
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
+    return _merged(toolset.auto_scan(prep["root"], opt.get("lang") or p.get("lang") or "auto"), prep)
 
 
 def _secrets(p: dict, opt: dict) -> dict:
     from . import hardcoded
-    return hardcoded.scan(p["path"])
+    prep = _prep(p, opt)
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
+    return _merged(hardcoded.scan(prep["root"]), prep)
 
 
 def _review(p: dict, opt: dict) -> dict:
     from . import review
+    prep = _prep(p, opt)
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
     recs = projects.findings(p["path"], "sast") + projects.findings(p["path"], "agent")
     if not recs:
         return {"ok": False, "error": "没有发现可复核"}
@@ -46,49 +73,60 @@ def _review(p: dict, opt: dict) -> dict:
             r.pop("review", None)
     if not review.pending(recs):
         return {"ok": False, "error": "没有待复核的发现（都已复核、已标记，或证据无法固定）"}
-    out = review.run(recs, p["path"], len(recs) if opt.get("keys") else None)
+    out = review.run(recs, prep["root"], len(recs) if opt.get("keys") else None)
     if not (out["upheld"] + out["refuted"] + out["uncertain"]):
         return {"ok": False, "error": out["error"] or "复核没有完成"}
     gaps = [f"{out['skipped']} 条超过单次上限，未复核"] if out["skipped"] else []
     if out["unavailable"]:
         gaps.append(f"{out['unavailable']} 条没有完成：{out['error'][:160]}")
-    return {"ok": True, "complete": not gaps, "incomplete_reasons": gaps, "review": out}
+    return _merged({"ok": True, "complete": not gaps, "incomplete_reasons": gaps, "review": out}, prep)
 
 
 def _audit(p: dict, opt: dict) -> dict:
     from . import audit
+    prep = _prep(p, opt)
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
     scope = [k for k in opt.get("scope") or [] if k in audit.KINDS]
     cap = opt.get("max_units")
     width = os.environ.get("AUDIT_CONCURRENCY", "")
-    return audit.run(p["path"], scope or None, 50 if cap is None else int(cap),
-                     min(int(width), 12) if width.isdigit() and int(width) > 0 else audit.CONCURRENCY,
-                     redteam=bool(opt.get("redteam")))
+    return _merged(audit.run(prep["root"], scope or None, 50 if cap is None else int(cap),
+                             min(int(width), 12) if width.isdigit() and int(width) > 0 else audit.CONCURRENCY,
+                             redteam=bool(opt.get("redteam"))), prep)
 
 
 def _triage(p: dict, opt: dict) -> dict:
     from . import toolset
-    return toolset.sca_triage_scan(p["path"], max_lookups=int(opt.get("max_lookups") or 60),
-                                   indirect={"0": False, "1": True}.get(str(opt.get("indirect") or "")))
+    prep = _prep(p, opt)
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
+    return _merged(toolset.sca_triage_scan(prep["root"], max_lookups=int(opt.get("max_lookups") or 60),
+                                          indirect={"0": False, "1": True}.get(str(opt.get("indirect") or ""))), prep)
 
 
 def _graph(p: dict, opt: dict) -> dict:
     from . import asset_graph, toolset
+    prep = _prep(p, opt)
+    if not prep.get("ok"):
+        return {"ok": False, "error": prep.get("error"), "tail": prep.get("tail") or []}
     # The source scan is its own task; folding one in here would run it twice.
-    res = toolset.asset_graph_build(p["path"], lookup_cves=False, with_scan=False,
+    res = toolset.asset_graph_build(prep["root"], lookup_cves=False, with_scan=False,
                                     findings=projects.findings(p["path"], "sast"))
     # CVEs are the triage task's job here; not asking twice is not a gap.
     if res.get("ok"):
         res["incomplete_reasons"] = [r for r in res["incomplete_reasons"] if r != asset_graph.NO_CVE]
         res["complete"] = not res["incomplete_reasons"]
-    return res
+    return _merged(res, prep)
 
 
 def _tabby(p: dict, opt: dict) -> dict:
     from . import pipeline
+    prep = _prep(p, opt)
+    prep_gaps = list(prep.get("gaps") or []) if prep.get("ok") else [f"反编译未完成：{prep.get('error')}"]
     with _TABBY:
         proc.check()
         target, built = opt.get("jar") or p.get("jar") or "", None
-        if p.get("build") and not opt.get("jar"):
+        if p.get("build") and not opt.get("jar") and not p.get("decompiled"):
             built = build.run(p["path"])
             if not built["ok"]:
                 return built
@@ -99,6 +137,11 @@ def _tabby(p: dict, opt: dict) -> dict:
             res["build"] = {k: built[k] for k in ("jars", "notes", "reused", "tail")}
             res["incomplete_reasons"] = built["notes"] + (res.get("incomplete_reasons") or [])
             res["complete"] = not res["incomplete_reasons"]
+        if res.get("ok") and prep_gaps:
+            res["incomplete_reasons"] = prep_gaps + (res.get("incomplete_reasons") or [])
+            res["complete"] = False
+        if res.get("ok") and prep.get("decompiled"):
+            res["decompile"] = {k: prep.get(k) for k in ("jar", "root", "classes", "recovered", "reused") if prep.get(k) is not None}
         return res
 
 

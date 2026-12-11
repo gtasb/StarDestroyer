@@ -33,6 +33,19 @@ def add(path: str, name: str = "", **fields) -> dict:
     p = pathlib.Path(path).resolve()
     if not p.exists():
         return {"ok": False, "error": f"路径不存在: {path}"}
+    origin = ""
+    if p.is_file() and p.suffix.lower() in (".jar", ".war"):
+        from . import jadx
+        origin = str(p)
+        source = jadx.source_dir_for_jar(origin)
+        try:
+            source.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return {"ok": False, "error": f"不能创建反编译目录: {exc}"}
+        p = source
+        fields["jar"] = origin
+        fields["build"] = ""
+        name = name or pathlib.Path(origin).stem
     pid = project_id(str(p))
     with store.update(_index(), {"projects": {}, "active": ""}) as idx:
         existed = pid in idx["projects"]
@@ -43,6 +56,8 @@ def add(path: str, name: str = "", **fields) -> dict:
         if name:
             entry["name"] = name
         entry.update({k: v for k, v in fields.items() if k in EDITABLE and v is not None})
+        if origin:
+            entry.update(decompiled=True, origin=origin)
         idx["projects"][pid] = entry
         idx["active"] = pid
     return {"ok": True, "project": entry, "existed": existed}
@@ -56,7 +71,8 @@ def edit(pid: str, fields: dict) -> dict:
         entry = idx["projects"].get(pid)
         if not entry:
             return {"ok": False, "error": "项目不存在"}
-        entry.update({k: str(v)[:500] for k, v in fields.items() if k in EDITABLE and v is not None})
+        entry.update({k: str(v)[:500] for k, v in fields.items()
+                      if k in EDITABLE and v is not None and not (entry.get("decompiled") and k == "build")})
         entry["name"] = entry.get("name") or pathlib.Path(entry["path"]).name
     return {"ok": True, "project": entry}
 
@@ -64,10 +80,14 @@ def edit(pid: str, fields: dict) -> dict:
 def remove(pid: str) -> dict:
     """Forget the project and its run records. The audited source is not touched."""
     with store.update(_index(), {"projects": {}, "active": ""}) as idx:
-        if idx["projects"].pop(pid, None) is None:
+        entry = idx["projects"].pop(pid, None)
+        if entry is None:
             return {"ok": False, "error": "项目不存在"}
         if idx.get("active") == pid:
             idx["active"] = next(iter(idx["projects"]), "")
+    if entry.get("decompiled"):
+        from . import jadx
+        jadx.forget(entry)
     from . import chat
     chat.forget(pid)
     shutil.rmtree(STORE / pid, ignore_errors=True)

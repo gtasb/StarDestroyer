@@ -1,7 +1,7 @@
 # StarDestroyer
 
 源码安全审计 agent。审计由 agent 在完整源码上进行，引擎负责给线索；
-Java / Kotlin / Python / Go / PHP / JavaScript / TypeScript / Vue / Svelte 源码，Java 编译产物走调用图召回。agent 跑在 DeepSeek Harness（dsh）上。
+Java / Kotlin / Python / Go / PHP / JavaScript / TypeScript / Vue / Svelte 源码，Java 编译产物先反编译再审计，并走调用图召回。agent 跑在 DeepSeek Harness（dsh）上。
 
 ## 能力
 
@@ -11,6 +11,7 @@ Java / Kotlin / Python / Go / PHP / JavaScript / TypeScript / Vue / Svelte 源�
 | 代码导航 | 定义、调用者、接口实现、MyBatis XML 语句与 `${}`，供 agent 沿调用链走到底 |
 | Opengrep 精度层 | 污点分析，输出带 kind 标注的完整调用链（source → through → sink） |
 | Tabby 召回层 | Java 字节码建调用图，找无 source 的 gadget 链（`readObject → … → Runtime.exec`） |
+| jar 反编译 | 选 jar / war 作为项目：先用 jadx 反编译，再由 agent 用 `javap` 对照原始字节码补全缺失类和反编译失败的方法；补不齐的如实记为缺口，再进入源码扫描和调用链 |
 | 规则自生成 | 读项目依赖 → 生成框架专属规则 → 引擎校验通过才启用 |
 | SCA / N-day | Maven 按父 POM / BOM 还原真实版本，其余由 OpenSCA 解依赖树 → OSV 按坐标批量查、它没答的再由 NVD 按 CPE 版本区间查 → 都没有结论的由 agent 查 |
 | 硬编码 | gitleaks（云密钥、令牌、私钥）+ 自建规则（配置口令、写死的加密密钥）→ agent 判真假和用途；值一律打码 |
@@ -51,7 +52,7 @@ powershell -ExecutionPolicy Bypass -File tools/setup.ps1
 bash tools/setup.sh
 ```
 
-脚本会检查版本、安装 Python 依赖，并按 [`tools/lock.json`](tools/lock.json) 把 Opengrep、Tabby jar、gitleaks、OpenSCA、ripgrep 下载到 `.work/`，逐个核对 SHA-256（不匹配会重下一次，仍不对就停下，不会把坏文件留下）。已经就位的跳过；`--skip-tools`（或 `-SkipTools`）只装 Python 依赖。`tools/lock.json` 里的版本和校验值需要随上游更新，改它即可。
+脚本会检查版本、安装 Python 依赖，并按 [`tools/lock.json`](tools/lock.json) 把 Opengrep、Tabby jar、gitleaks、OpenSCA、ripgrep、jadx 下载到 `.work/`，逐个核对 SHA-256（不匹配会重下一次，仍不对就停下，不会把坏文件留下）。已经就位的跳过；`--skip-tools`（或 `-SkipTools`）只装 Python 依赖。`tools/lock.json` 里的版本和校验值需要随上游更新，改它即可。
 
 国内下载 GitHub 慢时加镜像参数，或在控制台「设置 → 引擎 → 下载镜像」里保存（配置键 `SD_TOOL_MIRROR`）。镜像地址形如 `https://ghproxy.net/https://github.com`，脚本会把官方地址里 `https://github.com/` 之后的部分接在镜像后面：
 
@@ -67,7 +68,7 @@ bash tools/setup.sh --mirror https://ghproxy.net/https://github.com
 
 1. `python web/run.py`，打开 http://127.0.0.1:8770。
 2. 「设置」里选服务商、填 key（或选本机模型）。没有 dsh 时引擎照常可用，但断链、接口、CVE 可达性没有人看，结果会标为不完整。
-3. 「项目」里添加 `demo/java`，点扫描。任务页能看到进度；完成后在「发现」页看结果，「agent 审计」页看复核和覆盖情况。
+3. 「项目」里添加 `demo/java`，点扫描。任务页能看到进度；完成后在「发现」页看结果，「agent 审计」页看复核和覆盖情况。也可以直接添加 `.jar` / `.war`：首次扫描会先反编译，再按反编译源码审计，并用原始 jar 跑调用链。
 4. `python tools/doctor.py` 逐项检查 Python、Node、Java、各工具、dsh 和模型配置，缺什么会给出修复办法。
 
 ### 手动放置工具
@@ -81,6 +82,7 @@ bash tools/setup.sh --mirror https://ghproxy.net/https://github.com
 | OpenSCA CLI | `OPENSCA_BIN` | `.work/opensca/bin/opensca-cli` |
 | gitleaks（或 betterleaks） | `GITLEAKS_BIN` | 从 PATH 查找 |
 | ripgrep | `RG_BIN` | `.work/rg/rg`（Windows 为 `rg.exe`） |
+| jadx | `JADX_BIN` | `.work/jadx/bin/jadx`（Windows 为 `jadx.bat`） |
 
 Tabby 需要和 jar 放在同一目录的 `rules/`；安装脚本会一起放好。
 
@@ -223,6 +225,18 @@ git 历史不扫：在不可信的仓库里跑 `git log -p` 会执行它配置�
 - **编译会执行项目自带的构建脚本和插件，等于在本机运行它的代码**，并联网下载依赖；环境里不带本项目的 API key，
   但这不是沙箱。默认关闭，只对信任的项目打开。
 
+## jar 包直接审计
+
+项目路径可以直接填 `.jar` / `.war` 文件。控制台会建一个受管的反编译项目，原始 jar 留在项目的「编译产物」里：
+
+1. 首次扫描先把 jar 用 jadx 反编译到 `.work/jadx/<项目>-<哈希>/src`，源码扫描、接口提取、依赖筛选、复核和项目对话都读这棵树。
+2. jadx 不会 100% 完整。程序先对出缺失的顶层类、以及含 `JADX ERROR` / `Method not decompiled` 的文件；再由 agent 用 `jar tf`、`javap -p -c` 读原始字节码，把能证实的类和方法补成 `.java`，写回反编译树。
+3. 补完仍有缺失的，写进扫描的 `incomplete_reasons`，`complete=false`；不会把「0 条」当成「没有漏洞」。反编译失败则任务失败，不会用空目录继续扫。
+4. 原始 jar 始终用于 Tabby 调用链，所以即使某些方法补不全，字节码召回仍然覆盖整个制品。
+5. 反编译结果按 jar 内容缓存；同一个 jar 再扫不会重复反编译或重复调用 agent。换 jar、改版本或勾「从头开始」会重新反编译。删除项目会一并删除这棵受管源码树。
+
+`readonly` 权限下没有 shell，agent 不能跑 `javap`，因此只做 jadx 反编译并把缺口写清楚；要自动补全请用默认的 `shell` 权限。war 里的 `WEB-INF/classes` 和 Spring Boot 的 `BOOT-INF/classes` 会参与反编译；嵌套在 `WEB-INF/lib` / `BOOT-INF/lib` 里的依赖 jar 不展开，它们按依赖处理。
+
 ## PHP
 
 - 污点规则：超全局变量（`$_GET` 等）、`php://input`，Laravel / Symfony / ThinkPHP / Yii / CodeIgniter 的取参，到 SQL、命令、文件包含、反序列化、SSRF、文件、输出、跳转、模板；跨文件可追。
@@ -311,6 +325,7 @@ python tests/redteam.py           # 红队模式：保留与跳过、未处理�
 python tests/graph_agent.py       # 资产图：内部 agent 的只读查询、过滤与缺图提示，离线
 python tests/engine_gaps.py       # 引擎缺口由谁补、补完才关，OSV / NVD 回退，离线
 python tests/languages.py         # JS / TS / Vue 全链路，Java 自动编译
+python tests/jadx.py              # jar 反编译、缺口清单、agent 补全、任务接线，离线
 python tests/nvd_ranges.py     # NVD 版本区间判定，离线
 python tests/concurrency.py    # 资源池并发上限
 ```
@@ -335,6 +350,7 @@ python tests/concurrency.py    # 资源池并发上限
 - 资产图由现有结果即时生成，不落盘；端点上的发现按 `file:line` 关联，调用链中间经过的端点不会自动带出发现。节点超过 400 个时默认收起模块，只画应用、模块、技术栈和依赖。
 - `web/static/vendor/` 内的 d3-force（ISC）及其 quadtree / dispatch / timer 是仓库自带的发布文件，许可证同目录；页面不从 CDN 加载。
 - 代码导航是词法级的，不解析重载和泛型；agent 读源码补足。
+- 反编译源码的变量名、行号和部分控制流与原始源码不同；结论以原始 jar 的字节码和复核引用为准。嵌套依赖 jar 不展开，`readonly` 权限下不自动补全缺失类。
 - Kùzu 不支持 `tabby.algo.*` 存储过程，路径搜索用普通 Cypher 模板。
 
 ## 声明

@@ -72,7 +72,7 @@ def target_for(rule: dict, member: str) -> pathlib.Path:
     to = str(rule["to"])
     if to.endswith("/"):
         # rules/* keeps the rules/ prefix; *.dll only keeps the file name.
-        rel = "/".join(parts) if "/" in str(rule["from"]) else parts[-1]
+        rel = parts[-1] if rule.get("flat") or "/" not in str(rule["from"]) else "/".join(parts)
         out = ROOT / (to + rel)
     else:
         out = ROOT / to

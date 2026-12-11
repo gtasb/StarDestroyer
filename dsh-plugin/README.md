@@ -55,7 +55,7 @@ dsh --profile <name>
 - 宿主：Node 侧由 dsh 提供 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools`
 - 引擎：Python 3.10+，`pip install -r ../requirements.txt`
 - 可选环境变量：`DEEPSEEK_API_KEY`、`TAVILY_API_KEY`、`NVD_API_KEY`、
-  `OPENGREP_BIN`、`TABBY_JAR`、`OPENSCA_BIN`
+  `OPENGREP_BIN`、`TABBY_JAR`、`OPENSCA_BIN`、`JADX_BIN`
 - 覆盖默认路径：`STARDESTROYER_CLI`（cli.py 的绝对路径）、
   `STARDESTROYER_PYTHON`（解释器）
 

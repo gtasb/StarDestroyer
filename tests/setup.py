@@ -39,11 +39,15 @@ def main() -> int:
     inst = load_installer()
     check("the lock file is valid JSON with every tool",
           set(json.loads((ROOT / "tools" / "lock.json").read_text(encoding="utf-8"))["tools"]) ==
-          {"opengrep", "tabby", "gitleaks", "opensca", "ripgrep"})
+          {"opengrep", "tabby", "gitleaks", "opensca", "ripgrep", "jadx"})
     check("a mirror replaces the GitHub prefix, not the repository path",
           inst.mirror_url("https://github.com/o/r/releases/download/v1/x.zip", "https://ghproxy.net/https://github.com/")
           == "https://ghproxy.net/https://github.com/o/r/releases/download/v1/x.zip")
     check("no mirror leaves the official URL alone", inst.mirror_url("https://github.com/o/r/x.zip", "") == "https://github.com/o/r/x.zip")
+    root = ROOT.resolve()
+    check("the jadx lock entry places its launcher and fat jar",
+          inst.target_for({"from": "bin/jadx", "to": ".work/jadx/bin/", "flat": True}, "bin/jadx") == root / ".work/jadx/bin/jadx"
+          and inst.target_for({"from": "lib/*.jar", "to": ".work/jadx/lib/", "flat": True}, "lib/jadx-1.5.7-all.jar") == root / ".work/jadx/lib/jadx-1.5.7-all.jar")
 
     for bad in ("/etc/passwd", "C:/x", "../x", "a/../../x"):
         try:
@@ -74,13 +78,18 @@ def main() -> int:
                 zf.writestr("rules/sinks.json", '{"a":1}')
                 zf.writestr("rules/sub/more.json", "{}")
                 zf.writestr("bin/tool.exe", "exe")
+                zf.writestr("pkg/lib/a.jar", "a")
+                zf.writestr("pkg/lib/b.jar", "b")
             zentry = {"url": zip_path.as_uri(), "sha256": sha(zip_path.read_bytes()), "kind": "zip", "extract": [
                 {"from": "rules/*", "to": "dist/"},
                 {"from": "bin/tool.exe", "to": "dist/tool.exe"},
-            ], "check": ["dist/rules/sinks.json", "dist/tool.exe"]}
+                {"from": "pkg/lib/*.jar", "to": "dist/lib/", "flat": True},
+            ], "check": ["dist/rules/sinks.json", "dist/tool.exe", "dist/lib/a.jar", "dist/lib/b.jar"]}
             inst.install("bundle", {"version": "1"}, zentry, "windows", "")
             check("a zip keeps rules/ under the target directory", (tmp / "dist" / "rules" / "sinks.json").is_file())
             check("a zip file can name an exact target", (tmp / "dist" / "tool.exe").read_text() == "exe")
+            check("flat extraction drops the archive's own directories",
+                  (tmp / "dist" / "lib" / "a.jar").read_text() == "a" and (tmp / "dist" / "lib" / "b.jar").read_text() == "b")
 
             tar_path = tmp / "bundle.tar.gz"
             with tarfile.open(tar_path, "w:gz") as tf:
@@ -117,7 +126,7 @@ def main() -> int:
     doctor = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tools" / "doctor.py")],
                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     out = doctor.stdout
-    check("doctor names every tool", all(n in out for n in ("Opengrep", "Tabby", "gitleaks", "OpenSCA", "ripgrep")), out)
+    check("doctor names every tool", all(n in out for n in ("Opengrep", "Tabby", "gitleaks", "OpenSCA", "ripgrep", "jadx")), out)
     check("doctor gives a fix for what is missing, or says all is ready",
           "修复：" in out or "全部就绪" in out, out)
 

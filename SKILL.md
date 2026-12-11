@@ -7,7 +7,7 @@ description: 代码审计 agent。在完整源码上追链：审接口、续追�
 
 ## 何时使用
 
-需要审计一个源码目录或编译产物，要「漏洞在哪、参数从哪来、证据在哪」时。
+需要审计一个源码目录、单个源文件或 jar / war，要「漏洞在哪、参数从哪来、证据在哪」时。
 有项目文档想沉淀成可检索知识时，用知识库。
 
 ## 怎么审
@@ -29,7 +29,7 @@ description: 代码审计 agent。在完整源码上追链：审接口、续追�
 | `audit_run(path, scope, max_units)` / `audit_status(path)` | 用 dsh 会话跑 agent 审计，可续跑 / 进度与发现 |
 | `audit_next(path)` / `audit_submit(path, unit_id, answer)` | 取审计单元自己审，提交时核对引用 |
 | `code_navigate(path, what, name, owner)` | `symbol` / `callers` / `implementations`，含 MyBatis 语句 |
-| `audit_scan(path, lang, verify, auto)` | 污点扫描；`lang` 默认 `auto`（扫全部受支持语言）；`auto=True` 先按依赖生成规则 |
+| `audit_scan(path, lang, verify, auto)` | 污点扫描；`lang` 默认 `auto`（扫全部受支持语言）；`auto=True` 先按依赖生成规则；`path` 可以直接是 jar / war |
 | `secrets_scan(path)` | 硬编码凭据：gitleaks + 自建规则，值打码 |
 | `java_build(path)` | 用 Maven / Gradle 编译给 `audit_jar` 用；会执行项目的构建脚本，只用于信任的代码 |
 | `audit_jar(target_jar, mode, heap, limit)` | Tabby 调用图召回，找 gadget 链 |
@@ -59,9 +59,11 @@ Web 控制台：`python web/run.py` → http://127.0.0.1:8770
 ```
 画像(依赖) → 生成规则 → 引擎验证 → Opengrep 污点扫描 → agent 审计（侦察 → 断链 / CVE / sink / 接口）→ 独立会话复核 → 人工结论
                                     Tabby 调用图召回 ↗
+jar / war → jadx 反编译 → agent 对照字节码补全缺失类 → 源码扫描 / Tabby 扫描
 ```
 
 产物在 `.work/scans/<时间戳>-<随机>/`：`findings.json`、`ledger.json`、`engine.json`、`findings.sarif`、`audit-*.md`。
+jar 项目的反编译源码在 `.work/jadx/<项目>-<哈希>/src/`，原始 jar 仍用于 Tabby；补不全的类会写进 `incomplete_reasons`。
 
 ## 规则生成（不是猜）
 

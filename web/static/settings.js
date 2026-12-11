@@ -3,7 +3,7 @@ import { engines } from "./pages.js";
 
 const GROUPS = [
   ["引擎", [["OPENGREP_BIN", "Opengrep", "留空则使用安装脚本下载的版本（.work/og200/bin）"], ["TABBY_JAR", "Tabby jar", "留空则使用安装脚本下载的版本（.work/tabby/dist）"],
-    ["OPENSCA_BIN", "OpenSCA CLI", "留空则使用安装脚本下载的版本（.work/opensca/bin）"], ["GITLEAKS_BIN", "gitleaks", "留空则使用安装脚本下载的版本；硬编码扫描，也可填 betterleaks"], ["RG_BIN", "ripgrep", "留空则使用安装脚本下载的版本（.work/rg）或 PATH"], ["BUILD_JAVA_HOME", "编译用 JDK", "自动编译时的 JDK 目录，留空用系统的"], ["DSH_BIN", "dsh", "审计 agent 的运行框架，留空从 PATH 查找"], ["SD_TOOL_MIRROR", "下载镜像", "GitHub 加速地址，如 https://ghproxy.net/https://github.com；安装脚本默认用它，留空直连官方"]]],
+    ["OPENSCA_BIN", "OpenSCA CLI", "留空则使用安装脚本下载的版本（.work/opensca/bin）"], ["GITLEAKS_BIN", "gitleaks", "留空则使用安装脚本下载的版本；硬编码扫描，也可填 betterleaks"], ["RG_BIN", "ripgrep", "留空则使用安装脚本下载的版本（.work/rg）或 PATH"], ["JADX_BIN", "jadx", "留空则使用安装脚本下载的版本（.work/jadx/bin）或 PATH；jar 反编译用"], ["BUILD_JAVA_HOME", "编译用 JDK", "jadx、自动编译和 Tabby 用的 JDK 目录，留空用系统的"], ["DSH_BIN", "dsh", "审计 agent 的运行框架，留空从 PATH 查找"], ["SD_TOOL_MIRROR", "下载镜像", "GitHub 加速地址，如 https://ghproxy.net/https://github.com；安装脚本默认用它，留空直连官方"]]],
   ["数据源", [["NVD_API_KEY", "NVD", "提高查询限额，依赖多时明显更快"], ["TAVILY_API_KEY", "Tavily", "联网检索 CVE 分析"]]],
   ["依赖", [["SCA_INDIRECT", "间接依赖", "扫描依赖的依赖，默认扫描", [["", "默认（扫描）"], ["1", "扫描"], ["0", "不扫描，只看直接依赖"]]],
     ["SCA_MAVEN", "Maven 仓库", "还原父 POM 和间接依赖用；默认 Maven Central，可填镜像 https 地址，0 关闭。公开构件的坐标会发给它，自家 groupId 的不发"], ["POM_ROOTS", "POM 查找目录", "私有父 POM 在本机哪里，分号分隔；默认找项目旁边的仓库"],

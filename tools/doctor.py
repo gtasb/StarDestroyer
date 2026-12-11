@@ -39,7 +39,7 @@ def check(name: str, ok: bool, detail: str, fix: str) -> None:
 
 def main() -> int:
     from core import config, providers
-    from core import rg
+    from core import rg, jadx
     from core import sca
     from core.engines import opengrep, tabby
     from core import agents, hardcoded
@@ -60,7 +60,7 @@ def main() -> int:
 
     java = shutil.which("java")
     ok, version = run([java, "-version"]) if java else (False, "没有找到")
-    check("Java", bool(java) and ok, version if java else "没有找到", "Tabby 调用图和 Java 自动编译需要 JDK 17+；安装后把 BUILD_JAVA_HOME 指过去")
+    check("Java", bool(java) and ok, version if java else "没有找到", "jadx 反编译、Tabby 调用图和 Java 自动编译需要 JDK 17+；安装后把 BUILD_JAVA_HOME 指过去")
 
     tools = [
         ("Opengrep", opengrep.binary(), "OPENGREP_BIN", "python tools/install.py 或设置 OPENGREP_BIN"),
@@ -68,6 +68,7 @@ def main() -> int:
         ("gitleaks", hardcoded.binary(), "GITLEAKS_BIN", "python tools/install.py 或设置 GITLEAKS_BIN"),
         ("OpenSCA", sca.opensca_bin(), "OPENSCA_BIN", "python tools/install.py 或设置 OPENSCA_BIN"),
         ("ripgrep", rg.binary(), "RG_BIN", "python tools/install.py 或设置 RG_BIN"),
+        ("jadx", jadx.binary(), "JADX_BIN", "python tools/install.py 或设置 JADX_BIN 指向 jadx 启动脚本"),
     ]
     for name, path, env, fix in tools:
         real = found(path)

@@ -103,6 +103,30 @@
         "extract": [{"from": "*/rg", "to": ".work/rg/rg"}],
         "check": [".work/rg/rg"]
       }
+    },
+    "jadx": {
+      "version": "1.5.7",
+      "windows": {
+        "url": "https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip",
+        "sha256": "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3",
+        "kind": "zip",
+        "extract": [
+          {"from": "bin/jadx.bat", "to": ".work/jadx/bin/", "flat": true},
+          {"from": "bin/jadx", "to": ".work/jadx/bin/", "flat": true},
+          {"from": "lib/*.jar", "to": ".work/jadx/lib/", "flat": true}
+        ],
+        "check": [".work/jadx/bin/jadx.bat", ".work/jadx/lib/jadx-1.5.7-all.jar"]
+      },
+      "linux": {
+        "url": "https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip",
+        "sha256": "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3",
+        "kind": "zip",
+        "extract": [
+          {"from": "bin/jadx", "to": ".work/jadx/bin/", "flat": true},
+          {"from": "lib/*.jar", "to": ".work/jadx/lib/", "flat": true}
+        ],
+        "check": [".work/jadx/bin/jadx", ".work/jadx/lib/jadx-1.5.7-all.jar"]
+      }
     }
   }
 }

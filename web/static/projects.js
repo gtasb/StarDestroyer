@@ -49,7 +49,7 @@ export const kindChips = p => h("div", { class: "kinds" }, h("a", { class: "chip
 // ---- dialogs ----
 export function projectForm(existing, done) {
   const p = existing || {};
-  const path = input({ class: "mono", value: p.path || "", placeholder: "源码目录", disabled: !!existing, "aria-label": "项目路径" });
+  const path = input({ class: "mono", value: p.path || "", placeholder: "源码目录，或 jar / war 文件", disabled: !!existing, "aria-label": "项目路径" });
   const name = input({ value: p.name || "", placeholder: "留空用目录名", "aria-label": "名称" });
   const jar = input({ class: "mono", value: p.jar || "", placeholder: "可选", "aria-label": "jar" });
   const note = input({ value: p.note || "", "aria-label": "备注" });
@@ -64,8 +64,8 @@ export function projectForm(existing, done) {
   const tests = select([["", "按全局设置"], ["0", "忽略"], ["1", "一起审"]], p.tests || "", null, { "aria-label": "测试代码" });
   const indirect = select([["", "按全局设置"], ["1", "扫描"], ["0", "不扫描，只看直接依赖"]], p.indirect || "", null, { "aria-label": "间接依赖" });
   const form = h("div", { class: "form" },
-    field("项目路径", h("div", { class: "row" }, path, !existing && btn("浏览", () => pickPath(v => { path.value = v; }, { start: path.value }), { ico: "folder" })),
-      existing ? "路径是项目标识，不能修改" : "源码目录，或单个源文件"),
+    field("项目路径", h("div", { class: "row" }, path, !existing && btn("浏览", () => pickPath(v => { path.value = v; }, { jar: true, start: path.value }), { ico: "folder" })),
+      existing ? `路径是项目标识，不能修改${p.origin ? `；反编译自 ${p.origin}` : ""}` : "源码目录，或 jar / war 文件；jar 会先反编译，再扫描反编译源码"),
     field("名称", name),
     field("语言", lang, "自动：扫描全部受支持的语言"),
     field("编译产物", h("div", { class: "stack" }, how, product), "Java 调用链（Tabby）需要字节码"),
@@ -77,17 +77,18 @@ export function projectForm(existing, done) {
     const d = await attempt(existing ? patch(`/api/projects/${p.id}`, data) : post("/api/projects", { ...data, path: path.value.trim() }), existing ? "已保存" : null);
     if (!d) return;
     close();
-    if (!existing) toast(d.existed ? "该路径已是项目，已更新信息" : "项目已创建", "good");
+    if (!existing) toast(d.existed ? "该路径已是项目，已更新信息" : d.project?.decompiled ? "已创建；首次扫描会先反编译 jar" : "项目已创建", "good");
     done(d.project);
   }, { kind: "primary" })]);
 }
 
 const WHAT = {
   sast: "污点分析，按依赖自动生成规则", secrets: "gitleaks + 自建规则：云密钥、配置口令、写死的加密密钥；值一律打码", triage: "依赖树 → NVD / EPSS，联网，首次较慢",
-  graph: "提取端点、依赖与技术栈", tabby: "编译产物建调用图查利用链，耗时较长",
+  graph: "提取端点、依赖与技术栈", tabby: "编译产物建调用图查利用链，耗时较长；jar 项目先反编译再建图",
 };
 export function runDialog(list, done, preset) {
-  const kinds = new Set(preset || ["sast", "secrets", "triage", "graph", "audit"]);
+  const jarProject = list.length === 1 && list[0].decompiled;
+  const kinds = new Set(preset || (jarProject ? ["sast", "secrets", "triage", "graph", "tabby", "audit"] : ["sast", "secrets", "triage", "graph", "audit"]));
   const params = { lang: "", mode: "gadget", heap: "4g", max_units: 50, redteam: false };
   const noJar = list.filter(p => !p.jar && !p.build).length, builds = list.filter(p => p.build).length;
   const redNote = h("small", { class: "c-warn", hidden: true }, "只审接口、断链、sink 和自由审计；复核只做严重和高危；跳过硬编码判真伪、低分依赖和它们的缺口");
@@ -153,7 +154,7 @@ export function projectsPage(root) {
     iconBtn("edit", "编辑", () => projectForm(p, load), "amber"),
     p.live.length ? iconBtn("stop", "停止全部任务", () => stopAll(p, load), "red") : iconBtn("trash", "删除", () => removeProjects([p], load), "red"));
   const columns = [
-    { label: "项目", sort: p => p.name.toLowerCase(), cell: p => [h("div", { class: "t1" }, p.name, p.note && h("span", { class: "muted" }, ` · ${p.note}`)), h("div", { class: "t2 mono", title: p.path }, p.path)] },
+    { label: "项目", sort: p => p.name.toLowerCase(), cell: p => [h("div", { class: "t1" }, p.name, p.note && h("span", { class: "muted" }, ` · ${p.note}`)), h("div", { class: "t2 mono", title: p.path }, p.origin || p.path, p.origin && h("span", { class: "muted" }, " · 反编译"))] },
     { label: "任务", cell: kindChips, class: "nw" },
     { label: "高危", sort: highs, cell: p => highs(p) ? h("b", { class: "c-bad" }, highs(p)) : count(scanned(p) ? 0 : null), class: "num" },
     { label: "已确认", sort: p => total(p, "confirmed"), cell: p => count(scanned(p) ? total(p, "confirmed") : null), class: "num" },
@@ -167,7 +168,7 @@ export function projectsPage(root) {
   function draw() {
     const states = {};
     all.forEach(p => { const s = overall(p)[0]; states[s] = (states[s] || 0) + 1; });
-    const rows = sorted(all.filter(p => (!st.q || `${p.name} ${p.path} ${p.note || ""}`.toLowerCase().includes(st.q)) && (!st.filter || overall(p)[0] === st.filter)), columns, st.sort);
+    const rows = sorted(all.filter(p => (!st.q || `${p.name} ${p.path} ${p.origin || ""} ${p.note || ""}`.toLowerCase().includes(st.q)) && (!st.filter || overall(p)[0] === st.filter)), columns, st.sort);
     st.page = Math.min(st.page, Math.max(1, Math.ceil(rows.length / st.size)));
     const chosen = all.filter(p => sel.has(p.id));
     const clear = () => { sel.clear(); load(); };
@@ -211,7 +212,7 @@ export function projectPage(root, pid, tab = "overview", run = "") {
     const first = !info, p = list.projects.find(x => x.id === pid);
     info = { ...d, project: p };
     put(head, h("div", {}, h("h1", {}, p.name, " ", chip(...overall(p))),
-      h("p", { class: "mono muted" }, p.path, !p.exists && h("b", { class: "c-bad" }, "　路径已不存在"))),
+      h("p", { class: "mono muted", title: p.path }, p.origin || p.path, p.origin && h("span", {}, " · 反编译源码"), !p.exists && h("b", { class: "c-bad" }, "　路径已不存在"))),
       h("div", { class: "spacer" }),
       p.live.map(t => h("span", { class: "chip info live" }, `${t.label}：${t.stage || "排队"}`)),
       p.live.length > 0 && btn("停止", () => stopAll(p, load), { ico: "stop" }),
@@ -296,7 +297,7 @@ export function projectPage(root, pid, tab = "overview", run = "") {
         stat("box", num(p, "triage", "kept"), "风险依赖", "info", `#/p/${pid}/triage`), stat("plug", num(p, "graph", "endpoints"), "端点", "good", `#/p/${pid}/graph`)),
       h("div", { class: "cols" },
         panel("技术画像", null, h("div", { class: "pad" },
-          files.length ? files.map(([l, c]) => h("div", { class: "bar" }, h("span", {}, l), h("i", {}, h("b", { style: { width: `${c / all * 100}%` } })), h("span", { class: "num" }, c))) : h("p", { class: "muted" }, "没有识别到受支持的源文件"),
+          files.length ? files.map(([l, c]) => h("div", { class: "bar" }, h("span", {}, l), h("i", {}, h("b", { style: { width: `${c / all * 100}%` } })), h("span", { class: "num" }, c))) : h("p", { class: "muted" }, p.decompiled ? "反编译源码在首次扫描时生成" : "没有识别到受支持的源文件"),
           h("dl", { class: "kv" },
             h("dt", {}, "框架"), h("dd", {}, (prof.frameworks || []).length ? prof.frameworks.map(f => chip(f, "", why(f))) : "未识别"),
             h("dt", {}, "构建文件"), h("dd", {}, (prof.build_files || []).join("、") || "无"),
